@@ -235,9 +235,11 @@ struct RootView: View {
             topbar
             Rectangle().fill(Palette.ink).frame(height:2)
             banners
+            if store.route == .today { StaleStrip() }
             Group {
                 switch store.route {
                 case .today: TodayView()
+                case .stale: TicketReviewView()
                 case .meetings: MeetingsView()
                 case .prompts: PromptsView()
                 case .settings: SettingsView()
@@ -313,6 +315,9 @@ struct RootView: View {
                 if expanded {
                     Text(route.rawValue).font(Type.body(size:13,weight:selected ? .bold:.medium))
                     Spacer()
+                    if route == .stale, case let count = store.staleTickets.count, count > 0 {
+                        Text("\(count)").font(Type.code(11,weight:.bold)).foregroundStyle(Palette.crust)
+                    }
                     if route == .today { Text("\(store.active.count)").font(Type.body(size:10.5,weight:.bold,design:.monospaced)).foregroundStyle(selected ? Palette.onToast.opacity(0.7):Palette.secondary) }
                 }
             }.foregroundStyle(selected ? Palette.onToast:Palette.text.opacity(0.82))

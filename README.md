@@ -6,6 +6,12 @@ Ralph is my Mac app for deciding what to work on next. It puts Linear tickets, G
 
 A deadline can move a task up. A blocker sends it to the bottom. I can change how much each project counts, or pin something and get on with it. The ranking runs locally.
 
+## The tickets I forgot to close
+
+When a PR merges and the ticket is still open, Ralph puts it at the top of Today. The same list catches tickets that haven’t changed in a week. Open **Stale tickets** to change the cutoff, check the PR, or put off the reminder for seven days.
+
+**Mark Done** asks for confirmation and checks the live Linear ticket again. It stops if the ticket changed or someone else took it. You need a Linear key with write access for that button. A read-only key works for everything else.
+
 ## Try it
 
 Tested on Apple silicon. Requires macOS 14 or later and Swift 6.

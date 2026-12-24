@@ -1,0 +1,111 @@
+import Foundation
+
+/// The only remote write Ralph supports. The caller confirms a specific cached ticket first.
+public enum LinearCompletion {
+    struct Target: Equatable {
+        let id: String
+        let stateID: String
+    }
+
+    typealias Send = (String, [String:String]) async throws -> Data
+
+    private static let check = """
+    query CheckTicket($id: String!) {
+      issue(id: $id) {
+        id identifier title updatedAt archivedAt assignee { isMe } state { name type }
+        team { states(first: 100) { nodes { id name type } } }
+      }
+    }
+    """
+    private static let update = """
+    mutation FinishTicket($id: String!, $state: String!) {
+      issueUpdate(id: $id, input: {stateId: $state}) {
+        success issue { id identifier updatedAt completedAt state { id name type } }
+      }
+    }
+    """
+    private struct Envelope: Decodable {
+        struct Result: Decodable {
+            let issue: Issue?
+            let issueUpdate: Update?
+        }
+        struct Update: Decodable { let success: Bool; let issue: Issue? }
+        struct State: Decodable { let id: String?; let name: String; let type: String }
+        struct Issue: Decodable {
+            struct Assignee: Decodable { let isMe: Bool }
+            struct Team: Decodable {
+                struct States: Decodable { let nodes: [State] }
+                let states: States
+            }
+            let id: String
+            let identifier: String
+            let title: String?
+            let updatedAt: String
+            let archivedAt: String?
+            let completedAt: String?
+            let assignee: Assignee?
+            let state: State
+            let team: Team?
+        }
+        let data: Result?
+        struct Failure: Decodable { let message: String? }
+        let errors: [Failure]?
+    }
+
+    static func transport(_ token: String) -> Send {
+        { query, variables in
+            let key = token.hasPrefix("Bearer ") ? String(token.dropFirst(7)) : token
+            return try await HTTP.request(url:URL(string:"https://api.linear.app/graphql")!, token:key,
+                                         body:["query":query,"variables":variables]).0
+        }
+    }
+
+    /// Check the current owner, version and team's Done state before attempting any change.
+    static func preflight(_ item: WorkItem, send: Send) async throws -> Target {
+        let stale = AppError.message("This ticket changed or is no longer yours. Refresh and review it again.")
+        guard item.workspace == .linear, item.isMyWork, !item.isClosed, let id = item.linearID, UUID(uuidString:id) != nil else {
+            throw AppError.message("Refresh Linear before marking this ticket Done.")
+        }
+        let data = try await send(check,["id":id])
+        let response = try JSONDecoder().decode(Envelope.self,from:data)
+        guard response.errors?.isEmpty != false, let issue = response.data?.issue else {
+            throw AppError.message("Couldn’t verify this ticket in Linear. Refresh or open the original.")
+        }
+        guard issue.id == id, issue.identifier == item.identifier, issue.title == item.title, issue.archivedAt == nil,
+              issue.assignee?.isMe == true, issue.state.name == item.status, issue.state.type == item.statusType,
+              let updated = Dates.parse(issue.updatedAt), abs(updated.timeIntervalSince(item.updatedAt)) < 0.001 else { throw stale }
+        let states = issue.team?.states.nodes.filter { $0.type == "completed" && $0.name.lowercased() == "done" } ?? []
+        guard states.count == 1, let stateID = states.first?.id, UUID(uuidString:stateID) != nil else {
+            throw AppError.message("This team has no single Done status. Choose the right status in Linear.")
+        }
+        return Target(id:id,stateID:stateID)
+    }
+
+    @MainActor public static func finish(_ item: WorkItem, token: String, stillAllowed: () -> Bool) async throws -> WorkItem {
+        try await finish(item,send:transport(token),stillAllowed:stillAllowed)
+    }
+
+    @MainActor static func finish(_ item: WorkItem, send: Send, stillAllowed: () -> Bool) async throws -> WorkItem {
+        let target = try await preflight(item,send:send)
+        guard stillAllowed() else { throw AppError.message("The desk or ticket changed. Review it again.") }
+        let response: Envelope
+        do {
+            let data = try await send(update,["id":target.id, "state":target.stateID])
+            response = try JSONDecoder().decode(Envelope.self,from:data)
+        } catch {
+            throw AppError.message("Couldn’t confirm the change. Check Linear before retrying. Marking Done requires write access.")
+        }
+        guard response.errors?.isEmpty != false, let result = response.data?.issueUpdate, result.success,
+              let issue = result.issue, issue.id == target.id, issue.identifier == item.identifier,
+              issue.state.id == target.stateID, issue.state.type == "completed", let updated = Dates.parse(issue.updatedAt) else {
+            throw AppError.message("Linear didn’t confirm Done. Check the original ticket and your key’s write access.")
+        }
+        var finished = item
+        finished.status = issue.state.name
+        finished.statusType = issue.state.type
+        finished.updatedAt = updated
+        finished.completedAt = Dates.parse(issue.completedAt) ?? updated
+        finished.closedFirstSeenAt = updated
+        return finished
+    }
+}

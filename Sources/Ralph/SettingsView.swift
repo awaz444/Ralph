@@ -23,14 +23,14 @@ struct SettingsView: View {
                 if store.demo { Badge(text:"Demo mode · connections are disabled",color:Palette.ochre) }
                 if !connectionMessage.isEmpty { Text(connectionMessage).font(Type.body(size:12,weight:.semibold)).foregroundStyle(Palette.green).textSelection(.enabled) }
 
-                section("Connections",trailing:"READ ACCESS ONLY") {
-                    note("Tokens are saved on this Mac in a file only your account can read, never in backups or sync. Ralph only calls fixed read operations; it never edits tickets.")
+                section("Connections",trailing:"CONNECTED SERVICES") {
+                    note("Tokens are saved on this Mac in a file only your account can read, never in backups or sync. Only a confirmed Mark Done can change a Linear ticket.")
                     VStack(alignment:.leading,spacing:12) {
                         HStack { Text("Linear").font(Type.body(size:15,weight:.bold)); Spacer(); stamp("Linear") }
                         credentialField("Linear API key",text:$linearKey,account:"linear")
                         HStack(spacing:12) {
                             Button("Create a key in Linear") { NSWorkspace.shared.open(URL(string:"https://linear.app/settings/account/security")!) }.buttonStyle(QuietButton())
-                            note("Security & access → Personal API keys → New key. Choose Read access. Keys don't expire, so this stays connected.")
+                            note("Security & access → Personal API keys → New key. Read access is enough for the queue. To mark tickets Done from Ralph, use a key with write access.")
                         }
                         if let problem = store.errors["Linear"] { Text(problem).font(Type.body(size:12,weight:.semibold)).foregroundStyle(Palette.crust).textSelection(.enabled) }
                     }
@@ -39,7 +39,7 @@ struct SettingsView: View {
                         HStack { Text("GitHub").font(Type.body(size:15,weight:.bold)); Spacer(); stamp("GitHub") }
                         RalphTextField(title:"Username",placeholder:"octocat",text:$store.state.preferences.githubUsername,icon:"person").frame(maxWidth:340)
                         credentialField("GitHub token",text:$githubKey,account:"github")
-                        note("Open PRs you authored and reviews requested from this username. Private repositories depend on the token's access.")
+                        note("Open PRs, review requests and recent merges for stale ticket checks. Private repositories depend on the token's access.")
                     }
                     HStack { Button(store.syncing ? "Refreshing…":"Refresh connected sources") { Task { await store.refreshAll() } }.buttonStyle(PixelButton()).disabled(store.syncing); Spacer(); note("Auto-refresh every \(max(5,store.state.preferences.refreshMinutes)) min while open") }
                 }.disabled(store.demo)

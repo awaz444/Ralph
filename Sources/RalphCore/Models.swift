@@ -16,6 +16,11 @@ public struct WorkItem: Codable, Identifiable, Equatable {
     public var statusType: String
     public var priority: Int
     public var dueDate: String?
+    /// Stable server identity, present only for authenticated Linear reads.
+    public var linearID: String?
+    public var linkedPRs: [PullRequest]?
+    /// Local observation time for sources that do not return a modification timestamp.
+    public var unchangedSince: Date?
     public var updatedAt: Date
     public var url: String?
     public var detail: String
@@ -43,6 +48,7 @@ public struct ItemOverlay: Codable, Equatable {
     public var pinned = false
     public var blocked = false
     public var snoozedUntil: Date?
+    public var reviewAfter: Date?
     public var note = ""
     public init() {}
 }
@@ -134,6 +140,7 @@ public struct PullRequest: Codable, Identifiable, Equatable {
     public var number: Int
     public var url: String
     public var updatedAt: Date
+    public var mergedAt: Date?
     public var reviewRequested: Bool
     public var draft: Bool
     public init(id: String, title: String, repository: String, number: Int, url: String, updatedAt: Date = Date(), reviewRequested: Bool = false, draft: Bool = false) {
@@ -150,6 +157,7 @@ public struct SyncStamp: Codable, Equatable {
 }
 
 public struct Preferences: Codable, Equatable {
+    public var staleDays = 7
     public var nightStart = 22
     public var nightEnd = 6
     public var timeZone = TimeZone.current.identifier
@@ -245,6 +253,10 @@ public struct AppState: Codable, Equatable {
         var seen = Set<String>()
         items.append(contentsOf: incoming.filter { $0.workspace == workspace && seen.insert($0.id).inserted }.map { value in
             var item = value
+            if item.updatedAt == .distantPast {
+                let old = previous[item.id]
+                item.unchangedSince = old.flatMap { item.matchesObservation($0) ? $0.unchangedSince : nil } ?? Date()
+            }
             if item.isClosed { item.closedFirstSeenAt = previous[item.id]?.closedFirstSeenAt ?? Date() }
             return item
         })

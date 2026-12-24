@@ -7,10 +7,10 @@ import SystemConfiguration
 
 /// Today merges the old My work board and the pull-request page into one place to look.
 enum Route: String, CaseIterable, Identifiable {
-    case today = "Today", meetings = "Meetings", prompts = "Prompts", settings = "Settings"
+    case today = "Today", stale = "Stale tickets", meetings = "Meetings", prompts = "Prompts", settings = "Settings"
     var id: String { rawValue }
-    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .settings:return nil } }
-    var icon: String { switch self { case .today:return "sun.max"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .settings:return "slider.horizontal.3" } }
+    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .stale:return "Search stale tickets"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .settings:return nil } }
+    var icon: String { switch self { case .today:return "sun.max"; case .stale:return "clock.arrow.circlepath"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .settings:return "slider.horizontal.3" } }
 }
 
 @MainActor final class Store: ObservableObject {
@@ -26,6 +26,10 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var notice: String?
     @Published var errors: [String:String] = [:]
     @Published var syncing = false
+    @Published var completingID: String?
+    @Published var recentMerges: [PullRequest] = []
+    @Published var mergeStatus = ""
+    var staleTickets: [TicketReview] { TicketReview.candidates(in:state,now:now,merged:recentMerges) }
     @Published var savedAt: Date?
     @Published var focusID: String?
     @Published var focusEnds: Date?
@@ -262,6 +266,13 @@ enum Route: String, CaseIterable, Identifiable {
             }
         }
         refreshTask = Task {
+            // Refresh on launch so that cached issues get their current IDs and PR links.
+            if Credentials.exists("linear") && !readOnly && !syncing {
+                syncing = true
+                await refreshLinear(false)
+                syncing = false
+                flush()
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds:UInt64(max(5,state.preferences.refreshMinutes)) * 60 * 1_000_000_000)
                 guard !Task.isCancelled else { return }; await refreshAll(allowKeychainPrompt:false)
@@ -344,13 +355,14 @@ enum Route: String, CaseIterable, Identifiable {
     func stopFocus() { if let end = focusEnds, end <= Date() { recordWorkDay() }; focusID = nil; focusEnds = nil; writeAgentSnapshot() }
     /// A Keychain read can wait on a macOS permission prompt for as long as nobody answers it.
     /// Run it off the main thread so the window, menu bar and Quit keep working meanwhile.
-    private nonisolated func keychainToken(_ account: String, allowPrompt: Bool) async -> String? {
+    nonisolated func keychainToken(_ account: String, allowPrompt: Bool) async -> String? {
         await Task.detached(priority:.utility) { Credentials.read(account,allowInteraction:allowPrompt) }.value
     }
     func refreshAll(allowKeychainPrompt: Bool = true) async {
-        guard !syncing, !demo, !readOnly else { return }; syncing = true
+        guard !syncing, completingID == nil, !demo, !readOnly else { return }; syncing = true
         defer { syncing = false; flush() }
         await refreshLinear(allowKeychainPrompt); await refreshGitHub(allowKeychainPrompt)
+        if route == .stale { await checkMerges() }
     }
     private func refreshLinear(_ allowKeychainPrompt: Bool) async {
         guard let token = await keychainToken("linear",allowPrompt:allowKeychainPrompt), !token.isEmpty else {

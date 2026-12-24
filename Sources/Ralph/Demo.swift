@@ -18,6 +18,8 @@ enum Demo {
             WorkItem(id:"demo:9",identifier:"APP-28",title:"Refine the attendance overview",workspace:.linear,project:"Atlas: Platform",priority:3),
             WorkItem(id:"demo:10",identifier:"APP-36",title:"Check the mobile sign-up flow",workspace:.linear,project:"Field Notes: Mobile",priority:4)
         ]
+        state.items[0].updatedAt = Date().addingTimeInterval(-9 * 86400)
+        state.items[1].updatedAt = Date().addingTimeInterval(-15 * 86400)
         var meeting = Meeting(title:"Product sync · next little improvements"); meeting.workspace = .linear
         let lines: [(Int,Double,String)] = [(0,4,"We agreed to focus on the editor's first-run experience this week."),(1,9,"Then the empty state should explain what to do next."),
                                             (0,15,"Let's test keyboard navigation before the next release."),(1,21,"I'll review the preview with the team on Friday.")]
