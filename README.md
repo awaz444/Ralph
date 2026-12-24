@@ -1,0 +1,40 @@
+<img src="Assets/ralph.svg" width="86" alt="Ralph wearing toast">
+
+# Ralph
+
+Ralph is my Mac app for deciding what to work on next. It puts Linear tickets, GitHub reviews and my own tasks on one screen.
+
+A deadline can move a task up. A blocker sends it to the bottom. I can change how much each project counts, or pin something and get on with it. The ranking runs locally.
+
+## Try it
+
+Tested on Apple silicon. Requires macOS 14 or later and Swift 6.
+
+```sh
+git clone https://github.com/awaz444/Ralph.git
+cd Ralph
+bash scripts/swift.sh build
+.build/debug/Ralph --demo
+```
+
+The demo uses sample data and disables live connections. To run the tests, use `bash scripts/swift.sh test`.
+
+## Use it with your own work
+
+Run `bash scripts/package.sh` with CMake and Python 3 installed, then open `dist/Ralph.app`. The first build downloads and compiles whisper.cpp and bundles the speech models. The app is signed locally. macOS may ask for permissions again after a rebuild.
+
+- **⌘T** adds a local task. In Settings you can connect Linear and GitHub separately.
+- **⌘J** asks ChatGPT for a pick, a few reasons and an order for work in progress. Sign in to Codex with ChatGPT to use it. The answer changes the order on screen and leaves your tickets alone.
+- **⌥Space** opens the quick bar. Hold it to dictate. Meeting transcription also runs on the Mac.
+
+Linear gets a boost at night and local tasks get it during the day. Pick **All** on Today to turn off that boost. You can set different weights for individual Linear projects in Settings.
+
+Ralph uses Plus Jakarta Sans. For the original pixel headings, install [Pixeled by OmegaPC777](https://fontstruct.com/fontstructions/show/1298421/pixeled-5) locally. Its [license](https://fontstruct.com/fontstructions/license/1298421/pixeled-5) doesn’t allow us to include the font file here.
+
+## Where the data goes
+
+Ralph keeps its files in `~/Library/Application Support/Ralph/`. The PIN locks the window. It doesn’t encrypt those files. Service tokens are stored in a separate plaintext file readable by your macOS account.
+
+When you press ⌘J, Codex receives a snapshot with task titles, IDs, links, priorities, shift details and pull requests. It excludes private notes, ticket descriptions, recordings and transcripts. You can inspect the queue under `agent/` or disable snapshots in Settings.
+
+If you turn on folder sync, Ralph shares the queue, recommendations, prompts and meeting text through that folder. Recordings stay on the Mac. If you enable Codex skills in Prompts, Ralph writes shortcut templates to `~/.codex/skills/`.
