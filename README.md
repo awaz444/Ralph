@@ -16,6 +16,10 @@ The check uses your Codex sign-in. It sends ticket text, PR titles, file paths a
 
 **Mark Done** asks for confirmation and checks the live Linear ticket again. It stops if the ticket changed or someone else took it. You need a Linear key with write access for that button. A read-only key works for everything else.
 
+## Words
+
+Open **Words** for a word you might use today. If it’s *tentative*, try telling someone which of your weekend plans could still change. **Try from memory** hides the word and gives you a reply to finish. Save it to practise again tomorrow, or press **⌘R** for another one. The [80 words and practice history](docs/WORDS.md) work offline.
+
 ## Try it
 
 Tested on Apple silicon. Requires macOS 14 or later and Swift 6.

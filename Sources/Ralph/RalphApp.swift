@@ -59,7 +59,10 @@ import RalphCore
                 CommandGroup(replacing:.newItem) {
                     Button("New task") { store.route = .today; store.showingNewTask = true }.keyboardShortcut("t").disabled(store.locked)
                     Button("New meeting") { store.newMeeting() }.keyboardShortcut("n")
-                    Button("Refresh connections") { Task { await store.refreshAll() } }.keyboardShortcut("r")
+                    Button(store.route == .words ? "New word" : "Refresh connections") {
+                        if store.route == .words { store.newWord() }
+                        else { Task { await store.refreshAll() } }
+                    }.keyboardShortcut("r").disabled(store.locked)
                     Button("Ask ChatGPT for a take") { store.askChatGPTForTake() }.keyboardShortcut("j").disabled(!store.canAsk || store.askingChatGPT)
                 }
                 CommandGroup(after:.saveItem) { Button("Back up local data…") { store.exportBackup() } }
@@ -242,6 +245,9 @@ struct RootView: View {
                 case .stale: TicketReviewView()
                 case .meetings: MeetingsView()
                 case .prompts: PromptsView()
+                case .words:
+                    if let word = store.currentWord { WordsView(word:word).id(word.id) }
+                    else { Color.clear.onAppear { store.newWord() } }
                 case .settings: SettingsView()
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -347,11 +353,18 @@ struct RootView: View {
     private var topbar: some View {
         HStack(spacing:14) {
             Text(store.route.rawValue).font(Type.pixel(11))
-            syncStatus
+            if store.route == .words {
+                Text("Everyday English").font(Type.body(size:12,weight:.medium)).foregroundStyle(Palette.secondary)
+            } else { syncStatus }
             Spacer(minLength:12)
             if let prompt = store.route.searchPrompt { SearchField(text:$store.search,placeholder:prompt).frame(maxWidth:260) }
-            Button { Task { await store.refreshAll() } } label: { Label(store.syncing ? "Syncing…":"Refresh",systemImage:"arrow.clockwise") }
-                .buttonStyle(QuietButton(compact:true)).disabled(store.syncing || store.demo).help("Refresh connected sources (⌘R)")
+            if store.route == .words {
+                Button { store.newWord() } label: { Label("New word",systemImage:"arrow.clockwise") }
+                    .buttonStyle(PixelButton(compact:true)).help("Refresh the suggestion (⌘R)")
+            } else {
+                Button { Task { await store.refreshAll() } } label: { Label(store.syncing ? "Syncing…":"Refresh",systemImage:"arrow.clockwise") }
+                    .buttonStyle(QuietButton(compact:true)).disabled(store.syncing || store.demo).help("Refresh connected sources (⌘R)")
+            }
             Text(store.now,format:.dateTime.hour().minute()).font(Type.body(size:12,weight:.bold,design:.monospaced)).foregroundStyle(Palette.secondary)
                 .help(store.now.formatted(date:.complete,time:.omitted))
         }.padding(.leading,26).padding(.trailing,22).frame(height:Self.headerHeight)

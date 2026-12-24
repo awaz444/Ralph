@@ -7,10 +7,10 @@ import SystemConfiguration
 
 /// Today merges the old My work board and the pull-request page into one place to look.
 enum Route: String, CaseIterable, Identifiable {
-    case today = "Today", stale = "Stale tickets", meetings = "Meetings", prompts = "Prompts", settings = "Settings"
+    case today = "Today", stale = "Stale tickets", meetings = "Meetings", prompts = "Prompts", words = "Words", settings = "Settings"
     var id: String { rawValue }
-    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .stale:return "Search stale tickets"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .settings:return nil } }
-    var icon: String { switch self { case .today:return "sun.max"; case .stale:return "clock.arrow.circlepath"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .settings:return "slider.horizontal.3" } }
+    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .stale:return "Search stale tickets"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .words, .settings:return nil } }
+    var icon: String { switch self { case .today:return "sun.max"; case .stale:return "clock.arrow.circlepath"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .words:return "text.book.closed"; case .settings:return "slider.horizontal.3" } }
 }
 
 @MainActor final class Store: ObservableObject {
@@ -19,7 +19,23 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var commandProblem: String?
     private var commandsSynced: [PromptCard]?
     private var commandTask: Task<Void,Never>?
-    @Published var route: Route = .today
+    @Published var route: Route = .today {
+        didSet { if route == .words { newWord() } }
+    }
+    @Published var wordDeck = WordDeck()
+    @Published var wordIssue: String?
+    @Published var currentWord: ConversationWord?
+    private var wordStorageUnavailable = false
+    func newWord() {
+        guard !locked else { return }
+        currentWord = wordDeck.draw()
+        saveWords()
+    }
+    func saveWords() {
+        guard !demo, !readOnly, !wordStorageUnavailable else { return }
+        do { try wordDeck.save(to:repository.root); wordIssue = nil }
+        catch { wordIssue = "Couldn’t save your words on this Mac. Your changes are still here until you quit." }
+    }
     @Published var search = ""
     @Published var selectedItem: WorkItem?
     @Published var selectedMeeting: String?
@@ -71,6 +87,11 @@ enum Route: String, CaseIterable, Identifiable {
         do {
             state = demo ? Demo.state() : try repository.load(); try repository.prepare()
             if !demo {
+                do { wordDeck = try WordDeck.load(from:repository.root) }
+                catch {
+                    wordStorageUnavailable = true
+                    wordIssue = "Couldn’t load your words. Saving is paused to protect your existing practice history."
+                }
                 do { auditBook = try AuditBook.load(root) }
                 catch {
                     auditUnavailable = true
