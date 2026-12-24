@@ -354,7 +354,9 @@ struct RootView: View {
         HStack(spacing:14) {
             Text(store.route.rawValue).font(Type.pixel(11))
             if store.route == .words {
-                Text("Everyday English").font(Type.body(size:12,weight:.medium)).foregroundStyle(Palette.secondary)
+                Picker("Word level",selection:Binding(get:{ store.wordDeck.level },set:{ store.newWord(level:$0) })) {
+                    ForEach(WordDeck.Level.allCases,id:\.self) { level in Text(level.rawValue).tag(level) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width:200).help("Choose the level for new suggestions")
             } else { syncStatus }
             Spacer(minLength:12)
             if let prompt = store.route.searchPrompt { SearchField(text:$store.search,placeholder:prompt).frame(maxWidth:260) }

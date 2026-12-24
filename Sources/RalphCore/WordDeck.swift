@@ -19,8 +19,17 @@ public struct WordDeck: Codable, Equatable {
         public var due: Date
         public var step: Int
     }
-    public static let cards = ConversationWord.entries.split(separator:"\n").map(ConversationWord.init)
-    public static let index = Dictionary(uniqueKeysWithValues:cards.map { ($0.id,$0) })
+    public enum Level: String, Codable, CaseIterable {
+        case advanced = "Advanced", everyday = "Everyday"
+    }
+    public static let cards = ConversationWord.advancedEntries.split(separator:"\n").map(ConversationWord.init)
+    public static let everyday = ConversationWord.entries.split(separator:"\n").map(ConversationWord.init)
+    public static let index = Dictionary(uniqueKeysWithValues:(cards + everyday).map { ($0.id,$0) })
+    private static let advancedIDs = Set(cards.map(\.id))
+    // Older profiles only contain the Everyday queue in "remaining".
+    private var advancedRemaining: [String]?
+    private var preferredLevel: Level?
+    public var level: Level { preferredLevel ?? .advanced }
     public private(set) var history = [String]()
     public private(set) var saved = Set<String>()
     public private(set) var reviews = [String:Review]()
@@ -29,13 +38,20 @@ public struct WordDeck: Codable, Equatable {
     public init() {}
 
     @discardableResult
-    public mutating func draw() -> ConversationWord {
-        remaining.removeAll { Self.index[$0] == nil }
-        if remaining.isEmpty {
-            remaining = Self.cards.map(\.id).shuffled()
-            if remaining.count > 1, history.first == remaining.last { remaining.swapAt(0,remaining.count - 1) }
+    public mutating func draw(level requested: Level? = nil) -> ConversationWord {
+        if let requested { preferredLevel = requested }
+        let advanced = level == .advanced
+        var queue = advanced ? (advancedRemaining ?? []) : remaining
+        queue.removeAll { Self.index[$0] == nil || Self.advancedIDs.contains($0) != advanced }
+        if queue.isEmpty {
+            queue = (advanced ? Self.cards : Self.everyday).map(\.id).shuffled()
+            if advanced && advancedRemaining == nil, let first = queue.firstIndex(of:"gaunt") {
+                queue.swapAt(first,queue.count - 1)
+            }
+            if queue.count > 1, history.first == queue.last { queue.swapAt(0,queue.count - 1) }
         }
-        let id = remaining.removeLast()
+        let id = queue.removeLast()
+        if advanced { advancedRemaining = queue } else { remaining = queue }
         history.removeAll { $0 == id }
         history.insert(id,at:0)
         return Self.index[id]!

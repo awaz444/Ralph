@@ -1,8 +1,8 @@
 # Practising a word
 
-Open **Words** or press **⌘R** on that tab. Ralph shuffles all 80 words before repeating one. **Saved & recent** gets you back to a suggestion you skipped.
+Open **Words** or press **⌘R** on that tab. Ralph starts with **Advanced**. The first word is *gaunt*. Switch to **Everyday** for the original set. Each level has 80 words and remembers its own place in the shuffle. Changing levels keeps your saved words and review dates. **Saved & recent** gets you back to a suggestion you skipped.
 
-For *tentative*, say “a tentative plan” aloud. Now make it yours. “Dinner on Friday is still tentative. I’m waiting to hear from Sam.”
+For *tentative* in Everyday, say “a tentative plan” aloud. Now make it yours. “Dinner on Friday is still tentative. I’m waiting to hear from Sam.”
 
 Choose **Try from memory**. When Ralph asks “Can I book the table?”, finish the reply “Hold on, the head count is still ___.” Say it before you check. **Show answer** lets you compare. Other words might fit the sentence too. You decide whether you remembered this one.
 

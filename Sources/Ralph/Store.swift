@@ -26,9 +26,9 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var wordIssue: String?
     @Published var currentWord: ConversationWord?
     private var wordStorageUnavailable = false
-    func newWord() {
+    func newWord(level: WordDeck.Level? = nil) {
         guard !locked else { return }
-        currentWord = wordDeck.draw()
+        currentWord = wordDeck.draw(level:level)
         saveWords()
     }
     func saveWords() {

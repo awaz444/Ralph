@@ -5,8 +5,9 @@ import Testing
 @Suite struct WordDeckTests {
     @Test func everyEntrySupportsSpeakingAndRecall() {
         #expect(WordDeck.cards.count >= 80)
-        #expect(Set(WordDeck.cards.map(\.id)).count == WordDeck.cards.count)
-        for item in WordDeck.cards {
+        let all = WordDeck.cards + WordDeck.everyday
+        #expect(Set(all.map(\.id)).count == all.count)
+        for item in all {
             #expect([item.word,item.part,item.tip,item.meaning,item.question].allSatisfy { !$0.isEmpty })
             #expect(item.sound.contains { $0.isUppercase })
             for example in [item.first,item.second,item.phrase,item.answer] {
@@ -18,6 +19,26 @@ import Testing
             #expect(lines.last?.components(separatedBy:"___").count == 2)
             #expect(!item.dialogue.localizedCaseInsensitiveContains(item.word),"\(item.word)")
         }
+    }
+
+    @Test func upgradeKeepsOldWordsButStartsAdvanced() throws {
+        let old = #"{"history":["tentative"],"saved":["tentative"],"reviews":{"tentative":{"due":0,"step":2}},"remaining":["convenient"]}"#
+        var deck = try JSONDecoder().decode(WordDeck.self,from:Data(old.utf8))
+        #expect(deck.level == .advanced)
+        #expect(deck.draw().id == "gaunt")
+        #expect(deck.history == ["gaunt","tentative"])
+        #expect(deck.reviews["tentative"]?.step == 2)
+        #expect(deck.due(at:Date()).map(\.id) == ["tentative"])
+        let ids = Set(WordDeck.cards.map(\.id))
+        #expect(ids.isSuperset(of:["gaunt","emaciated","indisposed"]))
+        #expect(ids.isDisjoint(with:WordDeck.everyday.map(\.id)))
+        #expect(deck.draw(level:.everyday).id == "convenient")
+        deck = try JSONDecoder().decode(WordDeck.self,from:JSONEncoder().encode(deck))
+        #expect(deck.level == .everyday)
+        #expect(!ids.contains(deck.draw().id))
+        var seen = Set(["gaunt"])
+        for _ in 1..<ids.count { seen.insert(deck.draw(level:.advanced).id) }
+        #expect(seen == ids)
     }
 
     @Test func shuffleSurvivesRelaunch() throws {

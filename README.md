@@ -18,7 +18,7 @@ The check uses your Codex sign-in. It sends ticket text, PR titles, file paths a
 
 ## Words
 
-Open **Words** for a word you might use today. If it’s *tentative*, try telling someone which of your weekend plans could still change. **Try from memory** hides the word and gives you a reply to finish. Save it to practise again tomorrow, or press **⌘R** for another one. The [80 words and practice history](docs/WORDS.md) work offline.
+Open **Words** and try describing someone after a sleepless week. Would you say *gaunt* or *haggard*? Each word comes with two examples and a short conversation to finish from memory. Press **⌘R** for another word. [Advanced and Everyday](docs/WORDS.md) each have 80 words and work offline.
 
 ## Try it
 
