@@ -58,13 +58,23 @@ public enum CodexAsk {
     }
 
     public static func ask(snapshot: AgentSnapshot, fast: Bool, cli: URL) async throws -> JudgeTake {
+        let data = try await structuredReply(prompt:prompt(snapshot:snapshot),schema:schema,fast:fast,cli:cli)
+        let take = try take(from:data)
+        if let pick = take.pick, !snapshot.queue.contains(where:{ $0.id == pick }) {
+            throw AppError.message("ChatGPT picked an unknown task. Ask again for a fresh take.")
+        }
+        return take
+    }
+
+    static func structuredReply(prompt:String, schema:String, fast:Bool, cli:URL) async throws -> Data {
+        try Task.checkCancellation()
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("ralph-ask-" + UUID().uuidString)
         try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? fm.removeItem(at:folder) }
         let input = folder.appendingPathComponent("input"), output = folder.appendingPathComponent("answer.json")
         try Data(schema.utf8).write(to:folder.appendingPathComponent("schema.json"))
-        try Data(prompt(snapshot:snapshot).utf8).write(to:input)
+        try Data(prompt.utf8).write(to:input)
         let handle = try FileHandle(forReadingFrom:input)
         defer { try? handle.close() }
         let process = Process()
@@ -91,11 +101,8 @@ public enum CodexAsk {
             throw AppError.message(status == 15 ? "ChatGPT took longer than four minutes." :
                 "Codex couldn't finish (exit \(status)). Check your connection, update Codex and sign in with ChatGPT.")
         }
-        let take = try take(from:data)
-        if let pick = take.pick, !snapshot.queue.contains(where:{ $0.id == pick }) {
-            throw AppError.message("ChatGPT picked an unknown task. Ask again for a fresh take.")
-        }
-        return take
+        try Task.checkCancellation()
+        return data
     }
 
     public static func encode(_ take: JudgeTake) throws -> Data {

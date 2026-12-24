@@ -10,6 +10,10 @@ A deadline can move a task up. A blocker sends it to the bottom. I can change ho
 
 When a PR merges and the ticket is still open, Ralph puts it at the top of Today. The same list catches tickets that haven’t changed in a week. Open **Stale tickets** to change the cutoff, check the PR, or put off the reminder for seven days.
 
+I use **Check with ChatGPT** when I can’t remember what shipped. Ralph looks up linked PRs and checks the current code on GitHub. For tickets without links, add the project’s repositories under **GitHub repositories**. A review gives you a short answer and links to the lines it used. **Likely done** floats to the top.
+
+The check uses your Codex sign-in. It sends ticket text, PR titles, file paths and selected code to ChatGPT. Your GitHub token needs read access to code and pull requests. Ralph checks up to 200 recently updated PRs per repository plus linked PRs. It can miss older work or changes outside GitHub.
+
 **Mark Done** asks for confirmation and checks the live Linear ticket again. It stops if the ticket changed or someone else took it. You need a Linear key with write access for that button. A read-only key works for everything else.
 
 ## Try it

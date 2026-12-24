@@ -29,7 +29,15 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var completingID: String?
     @Published var recentMerges: [PullRequest] = []
     @Published var mergeStatus = ""
-    var staleTickets: [TicketReview] { TicketReview.candidates(in:state,now:now,merged:recentMerges) }
+    @Published var auditBook = AuditBook()
+    @Published var auditTask:Task<Void,Never>?
+    @Published var auditStatus = ""
+    var auditUnavailable = false
+    var staleTickets: [TicketReview] {
+        let rows = TicketReview.candidates(in:state,now:now,merged:recentMerges)
+        let likely = Set(rows.filter { finding($0)?.verdict == .likely }.map(\.id))
+        return rows.filter { likely.contains($0.id) } + rows.filter { !likely.contains($0.id) }
+    }
     @Published var savedAt: Date?
     @Published var focusID: String?
     @Published var focusEnds: Date?
@@ -62,6 +70,13 @@ enum Route: String, CaseIterable, Identifiable {
         self.repository = StateRepository(root:root); self.demo = demo; self.locked = !demo
         do {
             state = demo ? Demo.state() : try repository.load(); try repository.prepare()
+            if !demo {
+                do { auditBook = try AuditBook.load(root) }
+                catch {
+                    auditUnavailable = true
+                    auditStatus = "Couldn’t load saved ticket reviews. Review storage is paused."
+                }
+            }
             let bundledHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/whisper-cli")
             let bundledModel = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Models/ggml-base.bin")
             if FileManager.default.isExecutableFile(atPath:bundledHelper.path) { state.preferences.whisperExecutable = bundledHelper.path }
@@ -80,7 +95,7 @@ enum Route: String, CaseIterable, Identifiable {
         if !state.preferences.streakDates.contains(today) { state.preferences.streakDates.append(today) }
         if state.preferences.soundsEnabled { NSSound(named:"Pop")?.play() }
     }
-    func lock() { if !demo { locked = true; selectedItem = nil; search = ""; showingNewTask = false } }
+    func lock() { if !demo { auditTask?.cancel(); locked = true; selectedItem = nil; search = ""; showingNewTask = false } }
 
     // MARK: Shift-aware look, mood and ChatGPT's take
 

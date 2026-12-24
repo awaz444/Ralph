@@ -47,6 +47,7 @@ extension Store {
 struct TicketReviewView: View {
     @EnvironmentObject private var store: Store
     @State private var filter = "All"
+    @State private var result = "All results"
     @State private var pending: WorkItem?
     @State private var problem: String?
     @State private var deferredID: String?
@@ -55,6 +56,7 @@ struct TicketReviewView: View {
         let all = store.staleTickets
         let rows = all.filter { row in
             guard store.matching(row.item) else { return false }
+            if result != "All results", (store.finding(row)?.verdict.label ?? "Unchecked") != result { return false }
             switch filter {
             case "Merged PR": return row.mergedPR != nil
             case "In progress": return row.item.statusType == "started" && !row.item.awaitingReview
@@ -81,6 +83,7 @@ struct TicketReviewView: View {
                         Text("Linear last synced \(date.formatted(date:.abbreviated,time:.shortened))").font(Type.body(size:11)).foregroundStyle(Palette.secondary)
                     }
                 }
+                if !store.demo { CodeReviewControls(rows:rows,result:$result) }
                 if let issue = problem {
                     HStack {
                         Text(issue).font(Type.body(size:13,weight:.semibold)).foregroundStyle(Palette.crust).fixedSize(horizontal:false,vertical:true)
@@ -137,10 +140,16 @@ struct TicketReviewView: View {
             }.buttonStyle(.plain)
             Text(item.projectGroupName + (item.dueDate.map { " · Due " + $0 } ?? "") + (row.observed ? " · Based on local snapshots" : ""))
                 .font(Type.body(size:12)).foregroundStyle(Palette.secondary)
+            if let finding = store.finding(row) { CodeFindingView(finding:finding) }
+            if !store.demo && (!store.auditBook.scope(row).repos.isEmpty || row.mergedPR != nil || row.openPR != nil) {
+                Button(store.finding(row) == nil ? "Check code with ChatGPT" : "Recheck with ChatGPT") {
+                    store.reviewCode([row])
+                }.buttonStyle(GhostButton()).disabled(!store.canAsk || store.auditTask != nil || store.auditUnavailable)
+            }
             if let pr = row.openPR { link(pr,"Open PR",Palette.crust) }
             if let pr = row.mergedPR {
                 link(pr,"Merged " + (pr.mergedAt?.formatted(date:.abbreviated,time:.omitted) ?? ""),Palette.green)
-                if row.openPR == nil {
+                if row.openPR == nil && store.finding(row) == nil {
                     Text("The PR merged and the ticket is still open. Check whether anything remains.")
                         .font(Type.body(size:12,weight:.medium)).foregroundStyle(Palette.green)
                 }
@@ -205,6 +214,7 @@ struct StaleStrip: View {
 
     private func summary(_ row: TicketReview) -> String {
         let age = row.observed ? "Seen \(row.days)d" : "\(row.days)d idle"
+        if let finding = store.finding(row) { return finding.verdict.label + " · " + age }
         if row.openPR != nil { return "PR open · " + age }
         if row.mergedPR != nil { return "PR merged · " + age }
         return age
