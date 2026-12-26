@@ -1,10 +1,12 @@
 # Practising a word
 
-Open **Words** or press **⌘R** on that tab. Ralph starts with **Advanced**. The first word is *gaunt*. Switch to **Everyday** for the original set. Each level has 80 words and remembers its own place in the shuffle. Changing levels keeps your saved words and review dates. **Saved & recent** gets you back to a suggestion you skipped.
+Open **Words** for a new suggestion. Press **⌘R** for another. Each level has 80 words and remembers its own place in the shuffle.
 
-For *tentative* in Everyday, say “a tentative plan” aloud. Now make it yours. “Dinner on Friday is still tentative. I’m waiting to hear from Sam.”
+**Basic** starts with *gaunt*. It continues the set that used to be called Advanced, including *emaciated* and *indisposed*. **Advanced** starts with *equivocate*. It includes words like *sangfroid*, *obdurate* and *dissemble*. The old Everyday set is out of rotation. Your saved words, history and review dates carry over.
 
-Choose **Try from memory**. When Ralph asks “Can I book the table?”, finish the reply “Hold on, the head count is still ___.” Say it before you check. **Show answer** lets you compare. Other words might fit the sentence too. You decide whether you remembered this one.
+Try saying “equivocate on the issue” out loud. Now ask a friend for a straight answer. “Please don’t equivocate. Did you sign it?”
+
+Choose **Try from memory**. When Ralph asks “Did she agree to pay?”, finish the reply “She started to ___, so I asked for a straight yes or no.” Say it before you check. **Show answer** lets you compare. Other words might fit the sentence too. You decide whether you remembered this one.
 
 **Save word** brings it back tomorrow. Both practice ratings save it too. **Again in 10 min** schedules a quick retry. **Got it** starts with one day, then a successful review when due increases the gap to 3, 7, 14 and eventually 30 days. These are defaults for Ralph. **Review** appears in Words when something is due. Click **Saved** on a word to stop reviewing it.
 

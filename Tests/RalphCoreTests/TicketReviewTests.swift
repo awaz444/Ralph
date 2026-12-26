@@ -124,4 +124,55 @@ import Testing
             Issue.record("A rejected write appeared successful")
         } catch { #expect(calls == 2) }
     }
+
+    @Test func chatSharesOnlyOpenSummaries() throws {
+        var mine = item()
+        mine.detail = "hidden description"
+        mine.assigneeNames = ["secret name"]
+        mine.url = "https://example.org/private-link"
+        var closed = item("APP-13")
+        closed.statusType = "completed"
+        var other = item("APP-14")
+        other.assignedToMe = false
+        let chat = TicketChat(items:[mine,closed,other],blocked:[],stale:[],findings:[:])
+        let prompt = try chat.prompt([.init(.user,"What should I do?")])
+        #expect(prompt.contains("APP-7") && prompt.contains("What should I do?"))
+        for field in ["APP-13","APP-14","hidden description","secret name","private-link",issueID] {
+            #expect(!prompt.contains(field))
+        }
+        let sample = #"{"text":"Review this move.","moves":[{"row":1,"destination":"In Review"}]}"#
+        let answer = try chat.decode(Data(sample.utf8))
+        #expect(answer.moves.count == 1 && answer.moves.first?.item == mine)
+        #expect(answer.moves.first?.destination == "In Review")
+    }
+
+    @Test func chatRejectsInvalidAndDuplicateMoves() throws {
+        let task = item()
+        var imported = item("APP-99")
+        imported.linearID = nil
+        let chat = TicketChat(items:[task,imported],blocked:[],stale:[],findings:[:])
+        let valid = #"{"row":1,"destination":"Done"}"#
+        for bad in [valid+","+valid,valid.replacingOccurrences(of:"1",with:"0"),valid.replacingOccurrences(of:"1",with:"2"),
+                    valid.replacingOccurrences(of:"1",with:"999"),valid.replacingOccurrences(of:"Done",with:"Delete")] {
+            let json = #"{"text":"Check","moves":[\#(bad)]}"#
+            #expect(throws: Error.self) { try chat.decode(Data(json.utf8)) }
+        }
+        let blocked = TicketChat(items:[task],blocked:[task.id],stale:[],findings:[:])
+        #expect(throws: Error.self) { try blocked.decode(Data(#"{"text":"Check","moves":[{"row":1,"destination":"Done"}]}"#.utf8)) }
+    }
+
+    @Test @MainActor func confirmedLinearReviewUsesLiveTeamState() async throws {
+        let check = checkData().replacingOccurrences(of:"completed",with:"started").replacingOccurrences(of:"Done",with:"In Review")
+        var writes = 0
+        let result = try await LinearCompletion.finish(item(),to:.review,send:{ query,variables in
+            if query.hasPrefix("query") { return Data(check.utf8) }
+            writes += 1
+            #expect(variables["state"] == stateID)
+            return Data("""
+            {"data":{"issueUpdate":{"success":true,"issue":{"id":"\(issueID)","identifier":"APP-7","updatedAt":"2026-12-24T12:00:00Z","state":{"name":"In Review","id":"\(stateID)","type":"started"}}}}}
+            """.utf8)
+        },stillAllowed:{ true })
+        #expect(writes == 1 && result.status == "In Review")
+        #expect(!result.isClosed && result.completedAt == nil && result.closedFirstSeenAt == nil)
+    }
 }

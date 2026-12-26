@@ -7,10 +7,10 @@ import SystemConfiguration
 
 /// Today merges the old My work board and the pull-request page into one place to look.
 enum Route: String, CaseIterable, Identifiable {
-    case today = "Today", stale = "Stale tickets", meetings = "Meetings", prompts = "Prompts", words = "Words", settings = "Settings"
+    case today = "Today", chat = "Chat", stale = "Stale tickets", meetings = "Meetings", prompts = "Prompts", words = "Words", settings = "Settings"
     var id: String { rawValue }
-    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .stale:return "Search stale tickets"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .words, .settings:return nil } }
-    var icon: String { switch self { case .today:return "sun.max"; case .stale:return "clock.arrow.circlepath"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .words:return "text.book.closed"; case .settings:return "slider.horizontal.3" } }
+    var searchPrompt: String? { switch self { case .today:return "Search your work"; case .stale:return "Search stale tickets"; case .meetings:return "Search transcripts"; case .prompts:return "Search prompts"; case .chat, .words, .settings:return nil } }
+    var icon: String { switch self { case .today:return "sun.max"; case .chat:return "bubble.left.and.bubble.right"; case .stale:return "clock.arrow.circlepath"; case .meetings:return "waveform"; case .prompts:return "terminal"; case .words:return "text.book.closed"; case .settings:return "slider.horizontal.3" } }
 }
 
 @MainActor final class Store: ObservableObject {
@@ -22,6 +22,7 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var route: Route = .today {
         didSet { if route == .words { newWord() } }
     }
+    let chat = ChatSession()
     @Published var wordDeck = WordDeck()
     @Published var wordIssue: String?
     @Published var currentWord: ConversationWord?
@@ -116,7 +117,7 @@ enum Route: String, CaseIterable, Identifiable {
         if !state.preferences.streakDates.contains(today) { state.preferences.streakDates.append(today) }
         if state.preferences.soundsEnabled { NSSound(named:"Pop")?.play() }
     }
-    func lock() { if !demo { auditTask?.cancel(); locked = true; selectedItem = nil; search = ""; showingNewTask = false } }
+    func lock() { if !demo { auditTask?.cancel(); chat.clear(); locked = true; selectedItem = nil; search = ""; showingNewTask = false } }
 
     // MARK: Shift-aware look, mood and ChatGPT's take
 

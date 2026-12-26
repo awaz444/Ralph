@@ -212,7 +212,8 @@ struct RootView: View {
                     Color.clear.frame(width:rail ? Self.railWidth:Self.fullWidth)
                     main
                 }
-                sidebar(expanded:expanded)
+                ScrollView { sidebar(expanded:expanded).frame(minHeight:geometry.size.height) }
+                    .scrollIndicators(.hidden)
                     .frame(width:expanded ? Self.fullWidth:Self.railWidth).frame(maxHeight:.infinity)
                     .background(Palette.sidebar)
                     .overlay(alignment:.trailing) { Rectangle().fill(Palette.ink).frame(width:2) }
@@ -242,6 +243,7 @@ struct RootView: View {
             Group {
                 switch store.route {
                 case .today: TodayView()
+                case .chat: ChatView(session:store.chat)
                 case .stale: TicketReviewView()
                 case .meetings: MeetingsView()
                 case .prompts: PromptsView()

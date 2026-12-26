@@ -14,11 +14,17 @@ I use **Check with ChatGPT** when I can’t remember what shipped. Ralph looks u
 
 The check uses your Codex sign-in. It sends ticket text, PR titles, file paths and selected code to ChatGPT. Your GitHub token needs read access to code and pull requests. Ralph checks up to 200 recently updated PRs per repository plus linked PRs. It can miss older work or changes outside GitHub.
 
-**Mark Done** asks for confirmation and checks the live Linear ticket again. It stops if the ticket changed or someone else took it. You need a Linear key with write access for that button. A read-only key works for everything else.
+**Mark Done** asks for confirmation and checks the live Linear ticket again. It stops if the ticket changed or someone else took it. Moving a Linear ticket requires a key with write access.
+
+## Chat
+
+Ask “Which stale tickets have a merged PR?” Then try “Move APP-27 to In Review.” Ralph shows the project, ticket, current status and destination. Click **Move to In Review** to apply it or **Skip** to leave it alone. Ralph checks the live ticket and the team’s workflow before writing. You can review up to five moves at once and mark local tasks Done.
+
+Chat uses your Codex sign-in. Each send includes the last 12 messages and summaries of the open tasks in your ranked queue, including stale flags and linked PR numbers. Ralph keeps this conversation in memory until you clear it, lock the desk or quit. Turning off the ChatGPT snapshot disables chat.
 
 ## Words
 
-Open **Words** and try describing someone after a sleepless week. Would you say *gaunt* or *haggard*? Each word comes with two examples and a short conversation to finish from memory. Press **⌘R** for another word. [Advanced and Everyday](docs/WORDS.md) each have 80 words and work offline.
+Open **Words** and try describing someone after a sleepless week. Would you say *gaunt* or *haggard*? Each word comes with two examples and a short conversation to finish from memory. Press **⌘R** for another word. **Basic** includes *gaunt* and *indisposed*. **Advanced** starts with *equivocate*. [Both sets](docs/WORDS.md) have 80 words and work offline.
 
 ## Try it
 

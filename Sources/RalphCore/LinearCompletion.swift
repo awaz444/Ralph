@@ -1,7 +1,18 @@
 import Foundation
 
-/// The only remote write Ralph supports. The caller confirms a specific cached ticket first.
+/// Only exact, unique names from the live team workflow can be used.
 public enum LinearCompletion {
+    public enum Destination: String, CaseIterable {
+        case backlog = "Backlog", todo = "Todo", progress = "In Progress", review = "In Review", done = "Done"
+        var type: String {
+            switch self {
+            case .backlog: return "backlog"
+            case .todo: return "unstarted"
+            case .progress, .review: return "started"
+            case .done: return "completed"
+            }
+        }
+    }
     struct Target: Equatable {
         let id: String
         let stateID: String
@@ -60,11 +71,11 @@ public enum LinearCompletion {
         }
     }
 
-    /// Check the current owner, version and team's Done state before attempting any change.
-    static func preflight(_ item: WorkItem, send: Send) async throws -> Target {
+    /// Check the current owner, version and team workflow before attempting any change.
+    static func preflight(_ item: WorkItem, to destination: Destination = .done, send: Send) async throws -> Target {
         let stale = AppError.message("This ticket changed or is no longer yours. Refresh and review it again.")
-        guard item.workspace == .linear, item.isMyWork, !item.isClosed, let id = item.linearID, UUID(uuidString:id) != nil else {
-            throw AppError.message("Refresh Linear before marking this ticket Done.")
+        guard item.workspace == .linear, item.isMyWork, !item.isClosed, item.status.lowercased() != destination.rawValue.lowercased(), let id = item.linearID, UUID(uuidString:id) != nil else {
+            throw AppError.message("Refresh Linear before moving this ticket.")
         }
         let data = try await send(check,["id":id])
         let response = try JSONDecoder().decode(Envelope.self,from:data)
@@ -74,38 +85,40 @@ public enum LinearCompletion {
         guard issue.id == id, issue.identifier == item.identifier, issue.title == item.title, issue.archivedAt == nil,
               issue.assignee?.isMe == true, issue.state.name == item.status, issue.state.type == item.statusType,
               let updated = Dates.parse(issue.updatedAt), abs(updated.timeIntervalSince(item.updatedAt)) < 0.001 else { throw stale }
-        let states = issue.team?.states.nodes.filter { $0.type == "completed" && $0.name.lowercased() == "done" } ?? []
+        let states = issue.team?.states.nodes.filter { $0.type == destination.type && $0.name.lowercased() == destination.rawValue.lowercased() } ?? []
         guard states.count == 1, let stateID = states.first?.id, UUID(uuidString:stateID) != nil else {
-            throw AppError.message("This team has no single Done status. Choose the right status in Linear.")
+            throw AppError.message("This team has no single \(destination.rawValue) status. Choose the right status in Linear.")
         }
         return Target(id:id,stateID:stateID)
     }
 
-    @MainActor public static func finish(_ item: WorkItem, token: String, stillAllowed: () -> Bool) async throws -> WorkItem {
-        try await finish(item,send:transport(token),stillAllowed:stillAllowed)
+    @MainActor public static func finish(_ item: WorkItem, to destination: Destination = .done, token: String, stillAllowed: () -> Bool) async throws -> WorkItem {
+        try await finish(item,to:destination,send:transport(token),stillAllowed:stillAllowed)
     }
 
-    @MainActor static func finish(_ item: WorkItem, send: Send, stillAllowed: () -> Bool) async throws -> WorkItem {
-        let target = try await preflight(item,send:send)
-        guard stillAllowed() else { throw AppError.message("The desk or ticket changed. Review it again.") }
+    @MainActor static func finish(_ item: WorkItem, to destination: Destination = .done, send: Send, stillAllowed: () -> Bool) async throws -> WorkItem {
+        let target = try await preflight(item,to:destination,send:send)
+        guard !Task.isCancelled, stillAllowed() else { throw AppError.message("The desk or ticket changed. Review it again.") }
         let response: Envelope
         do {
             let data = try await send(update,["id":target.id, "state":target.stateID])
             response = try JSONDecoder().decode(Envelope.self,from:data)
         } catch {
-            throw AppError.message("Couldn’t confirm the change. Check Linear before retrying. Marking Done requires write access.")
+            throw AppError.message("Couldn’t confirm the change. Check Linear before retrying. Moving tickets requires write access.")
         }
         guard response.errors?.isEmpty != false, let result = response.data?.issueUpdate, result.success,
               let issue = result.issue, issue.id == target.id, issue.identifier == item.identifier,
-              issue.state.id == target.stateID, issue.state.type == "completed", let updated = Dates.parse(issue.updatedAt) else {
-            throw AppError.message("Linear didn’t confirm Done. Check the original ticket and your key’s write access.")
+              issue.state.id == target.stateID, issue.state.type == destination.type,
+              issue.state.name.lowercased() == destination.rawValue.lowercased(), let updated = Dates.parse(issue.updatedAt) else {
+            throw AppError.message("Linear didn’t confirm \(destination.rawValue). Check the original ticket and your key’s write access.")
         }
         var finished = item
         finished.status = issue.state.name
         finished.statusType = issue.state.type
         finished.updatedAt = updated
-        finished.completedAt = Dates.parse(issue.completedAt) ?? updated
-        finished.closedFirstSeenAt = updated
+        finished.completedAt = destination == .done ? (Dates.parse(issue.completedAt) ?? updated) : nil
+        finished.closedFirstSeenAt = destination == .done ? updated : nil
+        finished.unchangedSince = updated
         return finished
     }
 }

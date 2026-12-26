@@ -20,38 +20,49 @@ public struct WordDeck: Codable, Equatable {
         public var step: Int
     }
     public enum Level: String, Codable, CaseIterable {
-        case advanced = "Advanced", everyday = "Everyday"
+        case basic = "Basic", advanced = "Advanced"
     }
-    public static let cards = ConversationWord.advancedEntries.split(separator:"\n").map(ConversationWord.init)
-    public static let everyday = ConversationWord.entries.split(separator:"\n").map(ConversationWord.init)
-    public static let index = Dictionary(uniqueKeysWithValues:(cards + everyday).map { ($0.id,$0) })
-    private static let advancedIDs = Set(cards.map(\.id))
-    // Older profiles only contain the Everyday queue in "remaining".
-    private var advancedRemaining: [String]?
-    private var preferredLevel: Level?
-    public var level: Level { preferredLevel ?? .advanced }
+    public static let basic = ConversationWord.basicEntries.split(separator:"\n").map(ConversationWord.init)
+    public static let advanced = ConversationWord.advancedEntries.split(separator:"\n").map(ConversationWord.init)
+    // Retired cards remain available to people who saved or practised them.
+    private static let archived = ConversationWord.entries.split(separator:"\n").map(ConversationWord.init)
+    public static let index = Dictionary(uniqueKeysWithValues:(basic + advanced + archived).map { ($0.id,$0) })
+
+    // v0.5.5 called today's Basic queue advancedRemaining. Ignore the retired
+    // remaining and preferredLevel keys, including the ambiguous "Advanced".
+    private enum CodingKeys: String, CodingKey {
+        case basicQueue = "advancedRemaining", advancedQueue, selection, history, saved, reviews, remaining
+    }
+    private var remaining = [String]() // Retain the old key so v0.5.5 can read the file after rollback.
+    private var basicQueue: [String]?
+    private var advancedQueue: [String]?
+    private var selection: Level?
+    public var level: Level { selection ?? .basic }
     public private(set) var history = [String]()
     public private(set) var saved = Set<String>()
     public private(set) var reviews = [String:Review]()
-    private var remaining = [String]()
 
     public init() {}
 
     @discardableResult
     public mutating func draw(level requested: Level? = nil) -> ConversationWord {
-        if let requested { preferredLevel = requested }
-        let advanced = level == .advanced
-        var queue = advanced ? (advancedRemaining ?? []) : remaining
-        queue.removeAll { Self.index[$0] == nil || Self.advancedIDs.contains($0) != advanced }
+        if let requested { selection = requested }
+        let isBasic = level == .basic
+        let ids = (isBasic ? Self.basic : Self.advanced).map(\.id)
+        let valid = Set(ids)
+        let previous = isBasic ? basicQueue : advancedQueue
+        var queue = (previous ?? []).filter { valid.contains($0) }
         if queue.isEmpty {
-            queue = (advanced ? Self.cards : Self.everyday).map(\.id).shuffled()
-            if advanced && advancedRemaining == nil, let first = queue.firstIndex(of:"gaunt") {
+            queue = ids.shuffled()
+            if previous == nil, let first = queue.firstIndex(of:isBasic ? "gaunt" : "equivocate") {
                 queue.swapAt(first,queue.count - 1)
             }
-            if queue.count > 1, history.first == queue.last { queue.swapAt(0,queue.count - 1) }
+            if queue.count > 1, history.first(where:valid.contains) == queue.last {
+                queue.swapAt(0,queue.count - 1)
+            }
         }
         let id = queue.removeLast()
-        if advanced { advancedRemaining = queue } else { remaining = queue }
+        if isBasic { basicQueue = queue } else { advancedQueue = queue }
         history.removeAll { $0 == id }
         history.insert(id,at:0)
         return Self.index[id]!

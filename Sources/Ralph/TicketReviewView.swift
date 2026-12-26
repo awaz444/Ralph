@@ -21,9 +21,9 @@ extension Store {
         }
     }
 
-    func finishTicket(_ item: WorkItem) async throws {
+    func finishTicket(_ item: WorkItem, to destination: LinearCompletion.Destination = .done, fromChat: Bool = false) async throws {
         func current() -> Bool {
-            !demo && !locked && !readOnly && !syncing && route == .stale &&
+            !demo && !locked && !readOnly && !syncing && (fromChat ? route == .chat && canAsk && selectedItem == nil : route == .stale) &&
             state.items.first(where:{ $0.id == item.id }) == item &&
             state.overlays[item.id]?.blocked != true
         }
@@ -33,14 +33,14 @@ extension Store {
         guard let token = await keychainToken("linear",allowPrompt:false), current() else {
             throw AppError.message("Check your Linear connection and review the ticket again.")
         }
-        let finished = try await LinearCompletion.finish(item,token:token,stillAllowed:current)
+        let finished = try await LinearCompletion.finish(item,to:destination,token:token,stillAllowed:current)
         guard let index = state.items.firstIndex(where:{ $0 == item }) else {
-            throw AppError.message("Linear marked the ticket Done. Refresh to see the current list.")
+            throw AppError.message("Linear updated the ticket. Refresh to see the current list.")
         }
         state.items[index] = finished
-        recordWorkDay()
+        if finished.isClosed { recordWorkDay() }
         flush()
-        notice = "\(item.identifier) marked Done in Linear"
+        notice = "\(item.identifier) moved to \(finished.status) in Linear"
     }
 }
 

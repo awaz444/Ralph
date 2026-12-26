@@ -4,8 +4,8 @@ import Testing
 
 @Suite struct WordDeckTests {
     @Test func everyEntrySupportsSpeakingAndRecall() {
-        #expect(WordDeck.cards.count >= 80)
-        let all = WordDeck.cards + WordDeck.everyday
+        #expect(WordDeck.basic.count >= 80)
+        let all = WordDeck.basic + WordDeck.advanced
         #expect(Set(all.map(\.id)).count == all.count)
         for item in all {
             #expect([item.word,item.part,item.tip,item.meaning,item.question].allSatisfy { !$0.isEmpty })
@@ -21,30 +21,44 @@ import Testing
         }
     }
 
-    @Test func upgradeKeepsOldWordsButStartsAdvanced() throws {
-        let old = #"{"history":["tentative"],"saved":["tentative"],"reviews":{"tentative":{"due":0,"step":2}},"remaining":["convenient"]}"#
-        var deck = try JSONDecoder().decode(WordDeck.self,from:Data(old.utf8))
-        #expect(deck.level == .advanced)
+    @Test func retiredDeckKeepsReviewsAndOldAdvancedBecomesBasic() throws {
+        for level in ["Advanced","Everyday"] {
+            let old = #"{"preferredLevel":"\#(level)","advancedRemaining":["indisposed","gaunt","convenient"],"history":["tentative"],"saved":["tentative"],"reviews":{"tentative":{"due":0,"step":2}},"remaining":["convenient"]}"#
+            var deck = try JSONDecoder().decode(WordDeck.self,from:Data(old.utf8))
+            #expect(deck.level == .basic)
+            #expect(deck.draw().id == "gaunt")
+            #expect(deck.history == ["gaunt","tentative"])
+            #expect(deck.due(at:Date()).map(\.id) == ["tentative"])
+            #expect(deck.reviews["tentative"]?.step == 2)
+            #expect(deck.draw(level:.advanced).id == "equivocate")
+            deck = try JSONDecoder().decode(WordDeck.self,from:JSONEncoder().encode(deck))
+            #expect(deck.level == .advanced)
+            #expect(deck.draw(level:.basic).id == "indisposed")
+        }
+        let first = #"{"history":[],"saved":[],"reviews":{},"remaining":["convenient"]}"#
+        var deck = try JSONDecoder().decode(WordDeck.self,from:Data(first.utf8))
         #expect(deck.draw().id == "gaunt")
-        #expect(deck.history == ["gaunt","tentative"])
-        #expect(deck.reviews["tentative"]?.step == 2)
-        #expect(deck.due(at:Date()).map(\.id) == ["tentative"])
-        let ids = Set(WordDeck.cards.map(\.id))
-        #expect(ids.isSuperset(of:["gaunt","emaciated","indisposed"]))
-        #expect(ids.isDisjoint(with:WordDeck.everyday.map(\.id)))
-        #expect(deck.draw(level:.everyday).id == "convenient")
-        deck = try JSONDecoder().decode(WordDeck.self,from:JSONEncoder().encode(deck))
-        #expect(deck.level == .everyday)
-        #expect(!ids.contains(deck.draw().id))
-        var seen = Set(["gaunt"])
-        for _ in 1..<ids.count { seen.insert(deck.draw(level:.advanced).id) }
-        #expect(seen == ids)
+    }
+
+    @Test func independentQueuesSurviveSwitchesAndRelaunch() throws {
+        let basic = Set(WordDeck.basic.map(\.id)), advanced = Set(WordDeck.advanced.map(\.id))
+        #expect(basic.isSuperset(of:["gaunt","emaciated","indisposed"]))
+        #expect(advanced.count == 80 && basic.count == 80)
+        #expect(basic.isDisjoint(with:advanced))
+        #expect(basic.union(advanced).isDisjoint(with:["tentative","convenient","handy"]))
+        var deck = WordDeck()
+        for _ in 0..<80 {
+            #expect(basic.contains(deck.draw(level:.basic).id))
+            #expect(advanced.contains(deck.draw(level:.advanced).id))
+            deck = try JSONDecoder().decode(WordDeck.self,from:JSONEncoder().encode(deck))
+        }
+        #expect(Set(deck.history) == basic.union(advanced))
     }
 
     @Test func shuffleSurvivesRelaunch() throws {
         var deck = WordDeck()
         var drawn = Set<String>()
-        for i in WordDeck.cards.indices {
+        for i in WordDeck.basic.indices {
             if i == 10 { deck = try JSONDecoder().decode(WordDeck.self,from:JSONEncoder().encode(deck)) }
             let id = deck.draw().id
             #expect(!drawn.contains(id))
@@ -53,7 +67,7 @@ import Testing
         }
         let last = deck.history.first
         #expect(deck.draw().id != last)
-        #expect(deck.history.count == WordDeck.cards.count)
+        #expect(deck.history.count == WordDeck.basic.count)
     }
 
     @Test func reviewsAdvanceWhenDueAndStopWhenRemoved() throws {
