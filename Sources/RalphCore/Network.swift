@@ -153,7 +153,7 @@ public enum LinearService {
         return """
         query MyWork($after: String) {
           issues(first: 100, after: $after, filter: { and: [\(ownership), \(current)] }) {
-            nodes { id identifier title description priority dueDate updatedAt completedAt canceledAt url attachments(first: 10) { nodes { metadata url } } assignee { isMe name } creator { isMe } project { name } state { name type } }
+            nodes { id identifier title description priority dueDate updatedAt completedAt canceledAt url attachments(first: 10) { nodes { metadata url } } assignee { isMe name } creator { isMe } project { name } state { name type } team { states(first: 100) { nodes { name type } } } }
             pageInfo { hasNextPage endCursor }
           }
         }
@@ -169,6 +169,13 @@ public enum LinearService {
             n["assigneeNames"] = ((node["assignee"] as? [String:Any])?["name"] as? String).map { [$0] } ?? []
             var item = try SnapshotParser.item(n,workspace:.linear)
             item.linearID = node["id"] as? String
+            if let team = node["team"] as? [String:Any], let states = team["states"] as? [String:Any],
+               let rows = states["nodes"] as? [[String:Any]] {
+                item.linearWorkflow = rows.compactMap { row in
+                    guard let name = row["name"] as? String, let type = row["type"] as? String else { return nil }
+                    return .init(rawValue:name,type:type)
+                }
+            }
             item.linkedPRs = pullRequests(node)
             return item
         }

@@ -6,10 +6,10 @@ import RalphCore
     @Published private(set) var lines: [TicketChat.Line] = []
     @Published private(set) var pending: [TicketChat.Move] = []
     @Published private(set) var thinking = false
-    @Published private(set) var moving: String?
+    @Published private(set) var moving = [String:String]()
     private var request: Task<Void,Never>?
     private var generation = UUID()
-    var busy: Bool { thinking || moving != nil }
+    var busy: Bool { thinking || !moving.isEmpty }
 
     func clear() {
         generation = UUID()
@@ -19,7 +19,7 @@ import RalphCore
         lines = []
         pending = []
         thinking = false
-        moving = nil
+        moving = [:]
     }
 
     func send(_ store: Store) {
@@ -33,7 +33,12 @@ import RalphCore
         var findings = [String:String]()
         for row in stale { findings[row.id] = store.finding(row)?.verdict.label }
         let held = Set(store.state.overlays.filter { $0.value.blocked }.keys)
-        let snapshot = TicketChat(items:store.ranked.map(\.item),blocked:held,stale:stale,findings:findings)
+        var queue = store.ranked.map(\.item)
+        let rankedIDs = Set(queue.map(\.id))
+        queue += store.state.items.filter {
+            !rankedIDs.contains($0.id) && $0.assignedToMe == true && TicketChat.mentions($0.identifier,in:question)
+        }
+        let snapshot = TicketChat(items:queue,blocked:held,stale:stale,findings:findings,request:question)
         pending = []
         draft = ""
         lines.append(.init(.user,question))
@@ -45,9 +50,14 @@ import RalphCore
                 let reply = try await snapshot.reply(to:history,cli:cli,fast:fast)
                 guard let self, !Task.isCancelled else { return }
                 thinking = false
-                guard store?.canAsk == true else { clear(); return }
+                guard let store, store.canAsk else { clear(); return }
                 lines.append(.init(.ralph,reply.text))
                 pending = reply.moves
+                if store.route == .chat && !store.syncing && store.selectedItem == nil {
+                    for move in reply.moves where move.automatic {
+                        Task { await self.confirm(move,store:store) }
+                    }
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 thinking = false
@@ -58,29 +68,29 @@ import RalphCore
     }
 
     func dismiss(_ move: TicketChat.Move) {
-        guard !busy else { return }
+        guard !thinking else { return }
         pending.removeAll { $0.id == move.id }
         lines.append(.init(.result,"Skipped \(move.item.projectGroupName) \(move.item.identifier)."))
     }
 
     func confirm(_ move: TicketChat.Move, store: Store) async {
-        guard !busy, store.canAsk, store.route == .chat, !store.syncing, store.completingID == nil,
+        guard !thinking, store.canAsk, store.route == .chat, !store.syncing, !store.movingIDs.contains(move.id),
               store.selectedItem == nil, pending.contains(where:{ $0.item == move.item && $0.destination == move.destination }) else { return }
         let item = move.item, session = generation
         pending.removeAll { $0.id == item.id }
-        moving = item.identifier
-        defer { if generation == session { moving = nil } }
+        moving[item.id] = item.identifier
+        defer { if generation == session { moving[item.id] = nil } }
         do {
-            let invalid = AppError.message("That ticket changed or is blocked. Refresh and ask again.")
+            let invalid = AppError.message("That ticket changed. Refresh and ask again.")
             guard store.state.items.first(where:{ $0.id == item.id }) == item,
-                  store.state.overlays[item.id]?.blocked != true, item.isMyWork, !item.isClosed else { throw invalid }
+                  (item.assignedToMe == true || item.workspace == .personal && !item.isClosed) else { throw invalid }
             switch item.workspace {
             case .personal:
                 guard move.destination == "Done" else { throw invalid }
                 store.togglePersonal(item.id)
                 store.flush()
             case .linear:
-                guard let target = LinearCompletion.Destination(rawValue:move.destination) else { throw invalid }
+                guard let target = LinearCompletion.destinations(for:item).first(where:{ $0.rawValue == move.destination }) else { throw invalid }
                 try await store.finishTicket(item,to:target,fromChat:true)
             }
             guard session == generation else { return }
@@ -103,7 +113,7 @@ struct ChatView: View {
         if store.readOnly { return "Chat is unavailable while the desk is read-only." }
         if !store.canAsk { return "Enable “Write the snapshot for ChatGPT” in Settings to use chat." }
         if session.draft.count > 4000 { return "Shorten your message to 4,000 characters." }
-        return "Send shares recent messages and your ranked task summaries with ChatGPT. Locking Ralph clears this chat."
+        return "Send shares recent messages and task summaries with ChatGPT. Locking Ralph clears this chat."
     }
 
     var body: some View {
@@ -113,7 +123,7 @@ struct ChatView: View {
                 Spacer()
                 if !session.lines.isEmpty {
                     Button(session.thinking ? "Stop & clear" : "Clear chat") { session.clear() }
-                        .buttonStyle(GhostButton()).disabled(session.moving != nil)
+                        .buttonStyle(GhostButton()).disabled(!session.moving.isEmpty)
                 }
             }
             ScrollViewReader { proxy in
@@ -129,14 +139,14 @@ struct ChatView: View {
                                 .frame(maxWidth:.infinity,alignment:mine ? .trailing:.leading)
                                 .padding(mine ? .leading:.trailing,48)
                         }
-                        if session.thinking || session.moving != nil {
+                        if session.thinking || !session.moving.isEmpty {
                             HStack {
                                 ProgressView().controlSize(.small)
-                                Text(session.moving.map { "Checking \($0)…" } ?? "Thinking…").foregroundStyle(Palette.secondary)
+                                Text(session.thinking ? "Thinking…" : "Moving \(session.moving.values.sorted().joined(separator:", "))…").foregroundStyle(Palette.secondary)
                             }
                         }
                         if !session.pending.isEmpty {
-                            Text("REVIEW EACH MOVE").smallLabel(Palette.crust)
+                            Text("CONFIRM MOVES").smallLabel(Palette.crust)
                             ForEach(session.pending) { move in proposal(move) }
                         }
                         Color.clear.frame(height:1).id("end")
@@ -175,7 +185,7 @@ struct ChatView: View {
             RalphSprite(mood:.letter).frame(width:68,height:68)
             VStack(alignment:.leading,spacing:13) {
                 Text("What do you want to work on?").font(Type.body(size:25,weight:.bold))
-                Text("Ask about your queue or tell me where to move a ticket. You’ll see the change before you confirm it.")
+                Text("Ask about your queue or tell me where to move a ticket. I’ll move it right away and ask before closing or cancelling it.")
                     .fixedSize(horizontal:false,vertical:true)
                 InkRule()
                 ForEach(["Which stale tickets have a merged PR?", "What should I tackle first and why?", moveExample],id:\.self) { example in
@@ -200,8 +210,8 @@ struct ChatView: View {
                 Button("Skip") { session.dismiss(move) }.buttonStyle(GhostButton())
                 Button("Move to \(move.destination)") { Task { await session.confirm(move,store:store) } }
                     .buttonStyle(PixelButton(color:move.destination == "Cancelled" ? Palette.recordFill : Palette.greenFill,compact:true))
-                    .disabled(store.syncing || store.completingID != nil || !store.canAsk)
-            }.disabled(session.busy)
+                    .disabled(store.syncing || store.movingIDs.contains(item.id) || !store.canAsk)
+            }.disabled(session.thinking)
         }.frame(maxWidth:.infinity,alignment:.leading).panel()
     }
 }

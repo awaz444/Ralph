@@ -175,4 +175,48 @@ import Testing
         #expect(writes == 1 && result.status == "In Review")
         #expect(!result.isClosed && result.completedAt == nil && result.closedFirstSeenAt == nil)
     }
+
+    @Test func automaticMovesRequireClearIntentAndAnOpenDestination() throws {
+        var task = item()
+        task.linearWorkflow = [.init(rawValue:"QA",type:"started"), .done,
+                               .init(rawValue:"Recently Done",type:"completed"),
+                               .init(rawValue:"Canceled",type:"canceled"),
+                               .init(rawValue:"Duplicate",type:"duplicate")]
+        let chat = TicketChat(items:[task],blocked:[],stale:[],findings:[:])
+        func automatic(_ destination:String, _ text:String, prior:String = "") throws -> Bool {
+            let json = #"{"text":"Check","moves":[{"row":1,"destination":"\#(destination)"}]}"#
+            return try chat.decode(Data(json.utf8),history:[.init(.ralph,prior),.init(.user,text)]).moves.first?.automatic == true
+        }
+        #expect(try automatic("QA","Please move APP-7 to QA"))
+        #expect(try automatic("QA","Move that one to QA",prior:"APP-7 has a linked PR."))
+        for question in ["Move APP-70 to QA","Don't move APP-7 to QA","Should I move APP-7 to QA?","Describe APP-7","Move APP-7 to Done"] {
+            #expect(try !automatic("QA",question))
+        }
+        for name in ["Done","Recently Done","Canceled","Duplicate"] {
+            #expect(try !automatic(name,"Move APP-7 to " + name))
+        }
+    }
+
+    @Test func closedTicketOnlyIncludedWhenNamed() throws {
+        var task = item()
+        task.status = "Done"
+        task.statusType = "completed"
+        let request = "Reopen APP-7 in Backlog"
+        let chat = TicketChat(items:[task],blocked:[],stale:[],findings:[:],request:request)
+        let json = #"{"text":"Check","moves":[{"row":1,"destination":"Backlog"}]}"#
+        let reply = try chat.decode(Data(json.utf8),history:[.init(.user,request)])
+        #expect(reply.moves.first?.automatic == true)
+    }
+
+    @Test @MainActor func customStateChangingTypeStopsBeforeMutation() async {
+        var calls = 0
+        do {
+            _ = try await LinearCompletion.finish(item(),to:.init(rawValue:"QA",type:"started"),send:{ query,_ in
+                calls += 1
+                #expect(!query.contains("mutation"))
+                return Data(checkData().replacingOccurrences(of:"Done",with:"QA").utf8)
+            },stillAllowed:{ true })
+            Issue.record("A changed workflow should be rejected")
+        } catch { #expect(calls == 1) }
+    }
 }

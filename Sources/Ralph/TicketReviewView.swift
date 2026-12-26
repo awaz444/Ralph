@@ -25,11 +25,11 @@ extension Store {
         func current() -> Bool {
             !demo && !locked && !readOnly && !syncing && (fromChat ? route == .chat && canAsk && selectedItem == nil : route == .stale) &&
             state.items.first(where:{ $0.id == item.id }) == item &&
-            state.overlays[item.id]?.blocked != true
+            (fromChat || state.overlays[item.id]?.blocked != true)
         }
-        guard current(), completingID == nil else { throw AppError.message("Review the latest ticket first.") }
-        completingID = item.id
-        defer { completingID = nil }
+        guard current(), !movingIDs.contains(item.id) else { throw AppError.message("Review the latest ticket first.") }
+        movingIDs.insert(item.id)
+        defer { movingIDs.remove(item.id) }
         guard let token = await keychainToken("linear",allowPrompt:false), current() else {
             throw AppError.message("Check your Linear connection and review the ticket again.")
         }
@@ -38,7 +38,7 @@ extension Store {
             throw AppError.message("Linear updated the ticket. Refresh to see the current list.")
         }
         state.items[index] = finished
-        if finished.isClosed { recordWorkDay() }
+        if finished.statusType == "completed" { recordWorkDay() }
         flush()
         notice = "\(item.identifier) moved to \(finished.status) in Linear"
     }
@@ -48,7 +48,11 @@ struct TicketReviewView: View {
     @EnvironmentObject private var store: Store
     @State private var filter = "All"
     @State private var result = "All results"
-    @State private var pending: WorkItem?
+    private struct Request {
+        let item: WorkItem
+        let destination: LinearCompletion.Destination
+    }
+    @State private var pending: Request?
     @State private var problem: String?
     @State private var deferredID: String?
 
@@ -108,18 +112,20 @@ struct TicketReviewView: View {
             }.padding(28).frame(maxWidth:.infinity,alignment:.leading)
         }
         .task { await store.checkMerges() }
-        .alert("Mark \(pending?.identifier ?? "ticket") Done in Linear?",isPresented:Binding(
-            get:{ pending != nil },set:{ if !$0 { pending = nil } }),presenting:pending) { item in
-            Button("Cancel",role:.cancel) {}
-            Button("Mark Done",role:.destructive) {
-                problem = nil
-                Task {
-                    do { try await store.finishTicket(item) }
-                    catch { problem = error.localizedDescription }
-                }
-            }
-        } message: { item in
-            Text("\(item.title)\n\nThis will change the shared Linear status from \(item.status) to Done for everyone on the team.")
+        .alert("Move \(pending?.item.identifier ?? "ticket") to \(pending?.destination.rawValue ?? "")?",isPresented:Binding(
+            get:{ pending != nil },set:{ if !$0 { pending = nil } }),presenting:pending) { request in
+            Button("Keep current status",role:.cancel) {}
+            Button("Move to \(request.destination.rawValue)",role:.destructive) { submit(request) }
+        } message: { request in
+            Text("\(request.item.projectGroupName) · \(request.item.title)\n\nThis changes the shared Linear status from \(request.item.status) to \(request.destination.rawValue).")
+        }
+    }
+
+    private func submit(_ request: Request) {
+        problem = nil
+        Task {
+            do { try await store.finishTicket(request.item,to:request.destination) }
+            catch { problem = request.item.identifier + " · " + error.localizedDescription }
         }
     }
 
@@ -159,15 +165,24 @@ struct TicketReviewView: View {
                 Button("Review in 7 days") {
                     store.overlay(item.id) { $0.reviewAfter = Date().addingTimeInterval(7 * 86400) }
                     deferredID = item.id
-                }.buttonStyle(GhostButton()).disabled(store.readOnly || store.completingID != nil)
+                }.buttonStyle(GhostButton()).disabled(store.readOnly || store.movingIDs.contains(item.id))
                 Spacer()
                 if item.workspace == .linear {
                     if item.linearID == nil && !store.demo {
-                        Text("Refresh Linear to enable Done").font(Type.body(size:11)).foregroundStyle(Palette.secondary)
+                        Text("Refresh Linear to move tickets").font(Type.body(size:11)).foregroundStyle(Palette.secondary)
                     } else {
-                        Button(store.completingID == item.id ? "Checking…" : "Mark Done…") { pending = item }
-                            .buttonStyle(QuietButton(compact:true))
-                            .disabled(store.completingID != nil || store.syncing || store.demo || store.readOnly)
+                        Menu {
+                            ForEach(LinearCompletion.destinations(for:item),id:\.self) { destination in
+                                Button(role:destination.closes ? .destructive : nil) {
+                                    let request = Request(item:item,destination:destination)
+                                    if destination.closes { pending = request } else { submit(request) }
+                                } label: { Text(destination.rawValue) }
+                            }
+                        } label: {
+                            Label(store.movingIDs.contains(item.id) ? "Moving…" : "Move to…",systemImage:"arrow.right.square")
+                                .font(Type.body(size:12,weight:.bold)).foregroundStyle(Palette.green)
+                        }.menuStyle(.borderlessButton).fixedSize()
+                            .disabled(store.movingIDs.contains(item.id) || store.syncing || store.demo || store.readOnly)
                     }
                 }
             }

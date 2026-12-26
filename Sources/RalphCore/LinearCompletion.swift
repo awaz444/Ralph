@@ -2,16 +2,23 @@ import Foundation
 
 /// Only exact, unique names from the live team workflow can be used.
 public enum LinearCompletion {
-    public enum Destination: String, CaseIterable {
-        case backlog = "Backlog", todo = "Todo", progress = "In Progress", review = "In Review", done = "Done"
-        var type: String {
-            switch self {
-            case .backlog: return "backlog"
-            case .todo: return "unstarted"
-            case .progress, .review: return "started"
-            case .done: return "completed"
-            }
+    public struct Destination: Equatable, Codable, Hashable {
+        public let rawValue: String
+        public let type: String
+        public var closes: Bool { !["unstarted","started","backlog","triage"].contains(type) }
+        public static let done = Destination(rawValue:"Done",type:"completed")
+        static let review = Destination(rawValue:"In Review",type:"started")
+        static func choices(for item:WorkItem) -> [Destination] {
+            let states = item.linearWorkflow ?? [.done, .review, .init(rawValue:"In Progress",type:"started"),
+                                                 .init(rawValue:"Todo",type:"unstarted"), .init(rawValue:"Backlog",type:"backlog")]
+            let grouped = Dictionary(grouping:states) { $0.rawValue.lowercased() }
+            return states.filter { !$0.rawValue.isEmpty && grouped[$0.rawValue.lowercased()]?.count == 1 &&
+                $0.rawValue.lowercased() != item.status.lowercased() }
         }
+    }
+    public static func destinations(for item: WorkItem) -> [Destination] {
+        guard let id = item.linearID, UUID(uuidString:id) != nil else { return [] }
+        return Destination.choices(for:item)
     }
     struct Target: Equatable {
         let id: String
@@ -74,7 +81,7 @@ public enum LinearCompletion {
     /// Check the current owner, version and team workflow before attempting any change.
     static func preflight(_ item: WorkItem, to destination: Destination = .done, send: Send) async throws -> Target {
         let stale = AppError.message("This ticket changed or is no longer yours. Refresh and review it again.")
-        guard item.workspace == .linear, item.isMyWork, !item.isClosed, item.status.lowercased() != destination.rawValue.lowercased(), let id = item.linearID, UUID(uuidString:id) != nil else {
+        guard item.workspace == .linear, item.isMyWork, item.status.lowercased() != destination.rawValue.lowercased(), let id = item.linearID, UUID(uuidString:id) != nil else {
             throw AppError.message("Refresh Linear before moving this ticket.")
         }
         let data = try await send(check,["id":id])
@@ -116,8 +123,8 @@ public enum LinearCompletion {
         finished.status = issue.state.name
         finished.statusType = issue.state.type
         finished.updatedAt = updated
-        finished.completedAt = destination == .done ? (Dates.parse(issue.completedAt) ?? updated) : nil
-        finished.closedFirstSeenAt = destination == .done ? updated : nil
+        finished.completedAt = destination.type == "completed" ? (Dates.parse(issue.completedAt) ?? updated) : nil
+        finished.closedFirstSeenAt = destination.closes ? updated : nil
         finished.unchangedSince = updated
         return finished
     }

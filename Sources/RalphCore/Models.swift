@@ -18,6 +18,7 @@ public struct WorkItem: Codable, Identifiable, Equatable {
     public var dueDate: String?
     /// Stable server identity, present only for authenticated Linear reads.
     public var linearID: String?
+    public var linearWorkflow: [LinearCompletion.Destination]?
     public var linkedPRs: [PullRequest]?
     /// Local observation time for sources that do not return a modification timestamp.
     public var unchangedSince: Date?

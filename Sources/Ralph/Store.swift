@@ -43,7 +43,7 @@ enum Route: String, CaseIterable, Identifiable {
     @Published var notice: String?
     @Published var errors: [String:String] = [:]
     @Published var syncing = false
-    @Published var completingID: String?
+    @Published var movingIDs = Set<String>()
     @Published var recentMerges: [PullRequest] = []
     @Published var mergeStatus = ""
     @Published var auditBook = AuditBook()
@@ -304,7 +304,7 @@ enum Route: String, CaseIterable, Identifiable {
         }
         refreshTask = Task {
             // Refresh on launch so that cached issues get their current IDs and PR links.
-            if Credentials.exists("linear") && !readOnly && !syncing {
+            if Credentials.exists("linear") && !readOnly && !syncing && movingIDs.isEmpty {
                 syncing = true
                 await refreshLinear(false)
                 syncing = false
@@ -396,7 +396,7 @@ enum Route: String, CaseIterable, Identifiable {
         await Task.detached(priority:.utility) { Credentials.read(account,allowInteraction:allowPrompt) }.value
     }
     func refreshAll(allowKeychainPrompt: Bool = true) async {
-        guard !syncing, completingID == nil, !demo, !readOnly else { return }; syncing = true
+        guard !syncing, movingIDs.isEmpty, !demo, !readOnly else { return }; syncing = true
         defer { syncing = false; flush() }
         await refreshLinear(allowKeychainPrompt); await refreshGitHub(allowKeychainPrompt)
         if route == .stale { await checkMerges() }
