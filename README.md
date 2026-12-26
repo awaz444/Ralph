@@ -10,9 +10,11 @@ A deadline can move a task up. A blocker sends it to the bottom. I can change ho
 
 When a PR merges and the ticket is still open, Ralph puts it at the top of Today. The same list catches tickets that haven’t changed in a week. Open **Stale tickets** to change the cutoff, check the PR, or put off the reminder for seven days.
 
-I use **Check with ChatGPT** when I can’t remember what shipped. Ralph looks up linked PRs and checks the current code on GitHub. For tickets without links, add the project’s repositories under **GitHub repositories**. A review gives you a short answer and links to the lines it used. **Likely done** floats to the top.
+I turn on **Check new or changed tickets when I open Stale**. Ralph compares the original request with recent comments, PRs and current code. I can filter for a decision, a follow-up, a check or work I still need to do. Each review suggests one next step. **Likely done** comes first. Recent conversations stay visible further down.
 
-The check uses your Codex sign-in. It sends ticket text, PR titles, file paths and selected code to ChatGPT. Your GitHub token needs read access to code and pull requests. Ralph checks up to 200 recently updated PRs per repository plus linked PRs. It can miss older work or changes outside GitHub.
+The switch is off by default. Reviews use your Codex sign-in. Ralph sends ticket details, recent comments, PR titles, file paths and selected code to ChatGPT. It keeps the result and evidence links on this Mac for seven days. Unchanged evidence skips the next AI call. **Recheck** forces another look. Reviewing never moves a ticket.
+
+For code checks, give GitHub read access to code and pull requests. Add repositories under **GitHub repositories** for tickets without a linked PR. Ralph reads up to 200 recently updated PRs per repository plus linked PRs. It can miss older work or changes outside GitHub.
 
 **Move to…** lists the team’s Linear statuses. You can move another ticket while the first one is being checked. Ralph checks the live ticket and stops if it changed or someone else took it. Moves require a key with write access.
 

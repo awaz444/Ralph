@@ -92,4 +92,93 @@ import Testing
         #expect(!prompt.contains("https://github.com"))
         #expect(prompt.contains(#""source":1"#))
     }
+
+    @Test func recentDiscussionIsBoundedAndPrivateFieldsStayOut() throws {
+        var context = ReviewContext(detail:"Example")
+        context.addComments([
+            ["internal":true,"at":"2026-12-25T19:00:00Z","body":"internal note"],
+            ["at":"2026-12-24T07:00:00Z","body":"Reported a failure\npassword=example","author":"hidden user"],
+            ["at":"2026-12-24T09:00:00Z","body":"Fixed the preview"]
+        ],url:"https://linear.app/example")
+        let text = try #require(context.evidence.first?.excerpt)
+        #expect(text.contains("Reported a failure") && text.contains("Fixed the preview"))
+        #expect(!text.contains("internal note") && !text.contains("password") && !text.contains("hidden user"))
+        #expect(context.lastComment == Dates.parse("2026-12-24T09:00:00Z"))
+        let detail = ReviewContext.clipped("Intro" + String(repeating:"x ",count:3000) + "Final acceptance")
+        #expect(detail.hasPrefix("Intro") && detail.hasSuffix("Final acceptance") && detail.count <= 4800)
+    }
+
+    @Test func reviewFingerprintIgnoresUnrelatedCommitsButChangesWithEvidence() {
+        func digest(tip:String, sha:String, comment:String) -> String {
+            let file = RepositoryIndex.File(path:"src/app.swift",sha:sha,type:"blob",size:120)
+            let repo = RepositoryIndex(repo:"sample/app",tip:tip,files:[file],pulls:[],incomplete:false)
+            var data = packet()
+            data.evidence.append(.init(label:"Discussion",excerpt:comment,url:"ticket",code:false,discussion:true))
+            return TicketAudit.SearchPlan(packet:data,candidates:[(5,repo,file)],terms:AuditTerms("test")).digest()
+        }
+        let original = digest(tip:"first",sha:"one",comment:"hi")
+        #expect(original == digest(tip:"next",sha:"one",comment:"hi"))
+        #expect(original != digest(tip:"first",sha:"two",comment:"hi"))
+        #expect(original != digest(tip:"first",sha:"one",comment:"new"))
+    }
+
+    @Test func invalidClosureAdviceIsDowngraded() {
+        let guess = AuditPacket.Answer.Row(index:0,verdict:.likely,reason:"Finished",sources:[0],action:.close,nextStep:"Close it.")
+        let finding = packet(open:true).checked(guess,row:row,scope:scope)
+        #expect(finding.action == .check && finding.verdict == .unsure)
+        #expect(finding.nextStep?.contains("open PR") == true)
+    }
+
+    @Test func recentDiscussionsStayVisibleBelowIdleTickets() {
+        let now = Date()
+        var data = packet()
+        data.lastComment = now
+        let older = TicketReview(item:row.item,days:14,since:now.addingTimeInterval(-14*86400),observed:true,openPR:nil,mergedPR:nil)
+        var other = row.item
+        other.id = "other"
+        let idle = TicketReview(item:other,days:9,since:now.addingTimeInterval(-9*86400),observed:true,openPR:nil,mergedPR:nil)
+        var book = AuditBook()
+        let response = AuditPacket.Answer.Row(index:0,verdict:.unsure,reason:"Awaiting response",sources:[],action:.handoff,nextStep:"Check the delivery.")
+        book.findings[older.id] = data.checked(response,row:older,scope:.init())
+        #expect(book.prioritise([older,idle],now:now,days:7).map(\.id) == ["other","id"])
+    }
+
+    @Test func unchangedReviewSkipsModelAndManualRecheckStillRuns() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let cli = root.appendingPathComponent("codex")
+        let script = """
+        #!/bin/sh
+        cat >/dev/null
+        echo '{"reviews":[{"index":0,"verdict":"unsure","reason":"No sample.","action":"Follow up","nextStep":"Check the sample.","sources":[]}]}' > answer.json
+        """
+        try script.write(to:cli,atomically:true,encoding:.utf8)
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:cli.path)
+        var book = AuditBook()
+        let ticket = row
+        let audit = TicketAudit(token:"",cli:cli)
+        book.findings = try await audit.review([ticket],book:book,changedOnly:true)
+        #expect(book.findings[ticket.id]?.action == .handoff)
+        try book.save(root)
+        book = try AuditBook.load(root)
+        #expect(try await audit.review([ticket],book:book).count == 1)
+        try FileManager.default.removeItem(at:cli)
+        #expect(try await audit.review([ticket],book:book,changedOnly:true).isEmpty)
+    }
+
+    @Test func resultCannotLandOnMovedOrHiddenWork() {
+        let original = row
+        var book = AuditBook()
+        let found = [original.id:packet().checked(likely([1]),row:original,scope:.init())]
+        var moved = original.item
+        moved.status = "In Review"
+        let other = TicketReview(item:moved,days:9,since:original.since,observed:false,openPR:nil,mergedPR:nil)
+        #expect(book.accept(found,requested:[original],current:[other],moving:[]).skipped == 1)
+        #expect(book.accept(found,requested:[original],current:[],moving:[]).skipped == 1)
+        #expect(book.accept(found,requested:[original],current:[original],moving:[original.id]).skipped == 1)
+        #expect(book.findings.isEmpty)
+        #expect(book.accept(found,requested:[original],current:[original],moving:[]).updated == 1)
+        #expect(book.finding(original)?.verdict == .likely)
+    }
 }

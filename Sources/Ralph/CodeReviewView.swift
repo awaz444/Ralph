@@ -11,45 +11,86 @@ extension Store {
         auditBook = updated
     }
 
-    func reviewCode(_ rows:[TicketReview]) {
-        guard canAsk, auditTask == nil, !rows.isEmpty, !auditUnavailable else { return }
+    // Refresh assignments without occupying the desk-wide sync lock. If a
+    // move or a full sync wins the race, its newer state takes precedence.
+    private func updateQueue(_ workspace: Workspace, fetch: () async throws -> [WorkItem]) async -> Bool {
+        let before = state.items.filter { $0.workspace == workspace }
+        do {
+            let fresh = try await fetch()
+            guard !Task.isCancelled, canAsk, !syncing, movingIDs.isEmpty,
+                  before == state.items.filter({ $0.workspace == workspace }) else { return false }
+            state.replaceItems(fresh,workspace:workspace)
+            let key = workspace == .linear ? "Linear" : workspace.rawValue
+            state.sync[key] = SyncStamp(label:"Live read",count:fresh.count)
+            errors.removeValue(forKey:key)
+            return true
+        } catch { return false }
+    }
+
+    func reviewCode(_ selection:[TicketReview], automatic:Bool = false) {
+        guard canAsk, auditTask == nil, automatic || !selection.isEmpty, !auditUnavailable else { return }
+        auditStatus = "Checking for new activity…"
         auditTask = Task {
             defer { auditTask = nil }
-            guard let cli = CodexAsk.findCLI(), let token = await keychainToken("github",allowPrompt:false) else {
-                auditStatus = "Connect GitHub and sign in to Codex with ChatGPT to check code."
+            guard let cli = CodexAsk.findCLI() else {
+                auditStatus = "Install Codex and sign in with ChatGPT to review tickets."
                 return
             }
-            let session = TicketAudit(token:token,cli:cli)
-            var todo = rows
-            do {
-                while let first = todo.first {
-                    try Task.checkCancellation()
-                    guard canAsk else { throw CancellationError() }
-                    let batch = Array(todo.prefix(5).prefix { $0.item.projectGroupKey == first.item.projectGroupKey })
-                    auditStatus = "Checked \(rows.count - todo.count) of \(rows.count) · Reading \(first.item.projectGroupName)…"
-                    let findings = try await session.review(batch,book:auditBook)
-                    try Task.checkCancellation()
-                    guard canAsk else { throw CancellationError() }
-                    var next = auditBook
-                    next.findings.merge(findings) { _,new in new }
-                    next.findings = next.findings.filter { Date().timeIntervalSince($0.value.date) < 7*86400 }
-                    try saveAudit(next)
-                    todo.removeFirst(batch.count)
-                }
-                auditStatus = "Checked \(rows.count) · No tickets changed."
-            } catch is CancellationError {
-                auditStatus = "Stopped. Completed reviews are saved."
-            } catch {
-                auditStatus = "Checked \(rows.count - todo.count) of \(rows.count). " + error.localizedDescription
+            let linear = await keychainToken("linear",allowPrompt:false)
+            let token = await keychainToken("github",allowPrompt:false) ?? ""
+            let session = TicketAudit(token:token,cli:cli,linearToken:linear)
+            var missed = [String]()
+            if automatic, let linear, !Task.isCancelled {
+                let ok = await updateQueue(.linear) { try await LinearService.fetchAPI(token:linear) }
+                if !ok { missed.append("Linear") }
             }
+            if automatic && !Task.isCancelled { await checkMerges() }
+            let rows = automatic ? staleTickets : selection
+            let groups = Dictionary(grouping:rows,by:{ $0.item.projectGroupKey })
+            var seen = Set<String>()
+            var todo = rows.map { $0.item.projectGroupKey }.filter { seen.insert($0).inserted }
+                .flatMap { groups[$0] ?? [] }
+            var changed = 0, skipped = 0, failures = 0
+            var lastError = ""
+            while let first = todo.first {
+                if Task.isCancelled || !canAsk { break }
+                let group = todo.prefix(5).prefix { $0.item.projectGroupKey == first.item.projectGroupKey }
+                auditStatus = "Checked \(rows.count - todo.count) of \(rows.count) · \(first.item.projectGroupName) · \(changed) new reviews"
+                let batch = group.filter { !movingIDs.contains($0.id) }
+                skipped += group.count - batch.count
+                todo.removeFirst(group.count)
+                if batch.isEmpty { continue }
+                do {
+                    let findings = try await session.review(Array(batch),book:auditBook,changedOnly:automatic)
+                    guard !Task.isCancelled && canAsk else { break }
+                    var next = auditBook
+                    let counts = next.accept(findings,requested:Array(batch),current:staleTickets,moving:movingIDs)
+                    if counts.updated > 0 { try saveAudit(next) }
+                    changed += counts.updated
+                    skipped += counts.skipped
+                } catch is CancellationError { break }
+                catch {
+                    failures += batch.count
+                    lastError = error.localizedDescription
+                    if failures >= 10 { failures += todo.count; break }
+                }
+            }
+            if Task.isCancelled || !canAsk { auditStatus = "Stopped. Completed reviews are saved."; return }
+            var summary = ["\(changed) new reviews", "\(max(0,rows.count - changed - skipped - failures)) unchanged"]
+            if skipped > 0 { summary.append("\(skipped) changed during review") }
+            if failures > 0 { summary.append("\(failures) couldn’t be reviewed. " + lastError) }
+            if !missed.isEmpty { summary.append("Used cached assignments for " + missed.joined(separator:", ")) }
+            auditStatus = summary.joined(separator:" · ")
         }
     }
+
 }
 
 struct CodeReviewControls: View {
     @EnvironmentObject var store: Store
     let rows:[TicketReview]
     @Binding var result:String
+    @Binding var automatic:Bool
     @State private var expanded = false
 
     var body: some View {
@@ -62,24 +103,26 @@ struct CodeReviewControls: View {
                     ProgressView().controlSize(.small)
                     Button("Stop") { store.auditTask?.cancel() }.buttonStyle(GhostButton())
                 } else {
-                    Button("Check \(matched.count) with ChatGPT") { store.reviewCode(matched) }
+                    Button("Recheck \(rows.count) with ChatGPT") { store.reviewCode(rows) }
                         .buttonStyle(QuietButton(compact:true))
-                        .disabled(!store.canAsk || matched.isEmpty || store.auditUnavailable)
+                        .disabled(!store.canAsk || rows.isEmpty || store.auditUnavailable)
                 }
                 Spacer()
                 Picker("Result",selection:$result) {
-                    ForEach(["All results","Likely done","Work remains","Needs a check","Unchecked"],id:\.self) { Text($0) }
+                    ForEach(["All results","Likely done","Work remains","Needs a check","Follow up","Decide","Verify","Continue","Recent activity","Unchecked"],id:\.self) { Text($0) }
                 }.frame(maxWidth:225)
             }
+            Toggle("Check new or changed tickets when I open Stale",isOn:$automatic)
+                .toggleStyle(PixelSwitch()).disabled(!store.canAsk || store.auditUnavailable)
             if !store.auditStatus.isEmpty {
                 Text(store.auditStatus).font(Type.body(size:13,weight:.semibold)).fixedSize(horizontal:false,vertical:true)
             }
-            Text("ChatGPT reads ticket text, matching PR titles, file paths and selected code from GitHub’s default branch. Results show here for seven days. Nothing closes automatically.")
+            Text("ChatGPT checks ticket details, recent comments, PRs and selected code. Reviews expire after seven days. No status changes.")
                 .font(Type.body(size:12)).foregroundStyle(Palette.secondary).fixedSize(horizontal:false,vertical:true)
             if !store.state.preferences.agentSnapshot {
                 Text("Enable the queue snapshot in Settings to use ChatGPT.").font(Type.body(size:12))
             }
-            DisclosureGroup("GitHub repositories" + (matched.count == rows.count ? "" : " · \(rows.count - matched.count) tickets need a repository"),isExpanded:$expanded) {
+            DisclosureGroup("GitHub repositories" + (matched.count == rows.count ? "" : " · \(rows.count - matched.count) without code context"),isExpanded:$expanded) {
                 VStack(alignment:.leading,spacing:10) {
                     Text("Use owner/repository, separated by commas. Leave blank to check only linked PR repositories. Enter a prefix only for tickets with numeric IDs.")
                         .font(Type.body(size:12)).foregroundStyle(Palette.secondary)
@@ -137,6 +180,13 @@ struct CodeFindingView: View {
                     .font(Type.body(size:11)).foregroundStyle(Palette.secondary)
             }
             Text(verbatim:finding.reason).font(Type.body(size:13)).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            if let step = finding.nextStep, let action = finding.action {
+                HStack(alignment:.firstTextBaseline,spacing:10) {
+                    Text(action.rawValue.uppercased()).smallLabel(Palette.green)
+                    Text(verbatim:step).font(Type.body(size:14,weight:.semibold))
+                        .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,5)
+            }
             ForEach(finding.links,id:\.url) { link in
                 Button { store.open(link.url) } label: {
                     Label(link.label,systemImage:"arrow.up.right").font(Type.body(size:12,weight:.semibold))

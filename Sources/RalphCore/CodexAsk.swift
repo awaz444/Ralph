@@ -66,7 +66,7 @@ public enum CodexAsk {
         return take
     }
 
-    static func structuredReply(prompt:String, schema:String, fast:Bool, cli:URL) async throws -> Data {
+    static func structuredReply(prompt:String, schema:String, fast:Bool, cli:URL, timeout:Int = 240) async throws -> Data {
         try Task.checkCancellation()
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("ralph-ask-" + UUID().uuidString)
@@ -89,16 +89,25 @@ public enum CodexAsk {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         let watchdog = Task {
-            do { try await Task.sleep(for:.seconds(240)) } catch { return }
+            do { try await Task.sleep(for:.seconds(timeout)) } catch { return }
             if process.isRunning { process.terminate() }
         }
         defer { watchdog.cancel() }
-        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { continuation.resume(returning:$0.terminationStatus) }
-            do { try process.run() } catch { continuation.resume(throwing:error) }
+        let status: Int32 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { continuation.resume(returning:$0.terminationStatus) }
+                do {
+                    try Task.checkCancellation()
+                    try process.run()
+                    if Task.isCancelled && process.isRunning { process.terminate() }
+                } catch { continuation.resume(throwing:error) }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
+        try Task.checkCancellation()
         guard status == 0, let data = try? Data(contentsOf:output) else {
-            throw AppError.message(status == 15 ? "ChatGPT took longer than four minutes." :
+            throw AppError.message(status == 15 ? "ChatGPT took longer than \(timeout) seconds." :
                 "Codex couldn't finish (exit \(status)). Check your connection, update Codex and sign in with ChatGPT.")
         }
         try Task.checkCancellation()

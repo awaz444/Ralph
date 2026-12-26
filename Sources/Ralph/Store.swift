@@ -52,8 +52,7 @@ enum Route: String, CaseIterable, Identifiable {
     var auditUnavailable = false
     var staleTickets: [TicketReview] {
         let rows = TicketReview.candidates(in:state,now:now,merged:recentMerges)
-        let likely = Set(rows.filter { finding($0)?.verdict == .likely }.map(\.id))
-        return rows.filter { likely.contains($0.id) } + rows.filter { !likely.contains($0.id) }
+        return auditBook.prioritise(rows,now:now,days:state.preferences.staleDays)
     }
     @Published var savedAt: Date?
     @Published var focusID: String?

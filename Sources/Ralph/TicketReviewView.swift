@@ -48,6 +48,7 @@ struct TicketReviewView: View {
     @EnvironmentObject private var store: Store
     @State private var filter = "All"
     @State private var result = "All results"
+    @AppStorage("smartStaleOnOpen") private var automatic = false
     private struct Request {
         let item: WorkItem
         let destination: LinearCompletion.Destination
@@ -60,7 +61,12 @@ struct TicketReviewView: View {
         let all = store.staleTickets
         let rows = all.filter { row in
             guard store.matching(row.item) else { return false }
-            if result != "All results", (store.finding(row)?.verdict.label ?? "Unchecked") != result { return false }
+            if result != "All results" {
+                let finding = store.finding(row)
+                if result == "Recent activity" {
+                    guard finding?.recentActivity(row,now:store.now,days:store.state.preferences.staleDays) == true else { return false }
+                } else if (finding?.verdict.label ?? "Unchecked") != result && finding?.action?.rawValue != result { return false }
+            }
             switch filter {
             case "Merged PR": return row.mergedPR != nil
             case "In progress": return row.item.statusType == "started" && !row.item.awaitingReview
@@ -79,7 +85,7 @@ struct TicketReviewView: View {
                 ChipBar(selection:$filter,options:[("All","All"),("Merged PR","Merged PR"),("In progress","In progress")] +
                         Workspace.allCases.filter { $0 != .personal }.map { ($0.displayName,$0.rawValue) })
                 VStack(alignment:.leading,spacing:6) {
-                    Text("Check these before closing them. A matching merge can bring a ticket here sooner.")
+                    Text("Likely done comes first. Recent discussions move down the list.")
                         .font(Type.body(size:14,weight:.semibold))
                     Text("Ralph checks linked PRs and ticket IDs in PR titles. Blocked and snoozed tickets stay out of this list. " + store.mergeStatus)
                         .font(Type.body(size:12)).foregroundStyle(Palette.secondary)
@@ -87,7 +93,7 @@ struct TicketReviewView: View {
                         Text("Linear last synced \(date.formatted(date:.abbreviated,time:.shortened))").font(Type.body(size:11)).foregroundStyle(Palette.secondary)
                     }
                 }
-                if !store.demo { CodeReviewControls(rows:rows,result:$result) }
+                if !store.demo { CodeReviewControls(rows:rows,result:$result,automatic:$automatic) }
                 if let issue = problem {
                     HStack {
                         Text(issue).font(Type.body(size:13,weight:.semibold)).foregroundStyle(Palette.crust).fixedSize(horizontal:false,vertical:true)
@@ -111,7 +117,13 @@ struct TicketReviewView: View {
                 }
             }.padding(28).frame(maxWidth:.infinity,alignment:.leading)
         }
-        .task { await store.checkMerges() }
+        .task {
+            if automatic && store.canAsk && !store.auditUnavailable { store.reviewCode([],automatic:true) }
+            else { await store.checkMerges() }
+        }
+        .onChange(of:automatic) { _,enabled in
+            if enabled { store.reviewCode([],automatic:true) } else { store.auditTask?.cancel() }
+        }
         .alert("Move \(pending?.item.identifier ?? "ticket") to \(pending?.destination.rawValue ?? "")?",isPresented:Binding(
             get:{ pending != nil },set:{ if !$0 { pending = nil } }),presenting:pending) { request in
             Button("Keep current status",role:.cancel) {}
@@ -137,6 +149,9 @@ struct TicketReviewView: View {
                 Text(item.identifier).font(Type.code(12,weight:.bold))
                 Text(item.status).font(Type.body(size:12,weight:.semibold)).foregroundStyle(Palette.secondary)
                 Spacer()
+                if store.finding(row)?.recentActivity(row,now:store.now,days:store.state.preferences.staleDays) == true {
+                    Badge(text:"Recent activity",color:Palette.green)
+                }
                 Text(row.observed ? "Seen unchanged for \(row.days)d" : "Updated \(row.days)d ago")
                     .font(Type.body(size:12,weight:.bold)).foregroundStyle(Palette.plum)
                     .help(row.since.formatted(date:.complete,time:.shortened))
@@ -146,9 +161,14 @@ struct TicketReviewView: View {
             }.buttonStyle(.plain)
             Text(item.projectGroupName + (item.dueDate.map { " · Due " + $0 } ?? "") + (row.observed ? " · Based on local snapshots" : ""))
                 .font(Type.body(size:12)).foregroundStyle(Palette.secondary)
-            if let finding = store.finding(row) { CodeFindingView(finding:finding) }
-            if !store.demo && (!store.auditBook.scope(row).repos.isEmpty || row.mergedPR != nil || row.openPR != nil) {
-                Button(store.finding(row) == nil ? "Check code with ChatGPT" : "Recheck with ChatGPT") {
+            if let finding = store.finding(row) {
+                if let date = finding.lastComment {
+                    Text("Last comment \(date.formatted(.relative(presentation:.named)))").font(Type.body(size:12)).foregroundStyle(Palette.secondary)
+                }
+                CodeFindingView(finding:finding)
+            }
+            if !store.demo {
+                Button(store.finding(row) == nil ? "Check with ChatGPT" : "Recheck with ChatGPT") {
                     store.reviewCode([row])
                 }.buttonStyle(GhostButton()).disabled(!store.canAsk || store.auditTask != nil || store.auditUnavailable)
             }
